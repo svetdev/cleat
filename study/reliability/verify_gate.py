@@ -35,7 +35,7 @@ def main():
             sh(["git", "init", "-q", "-b", "main"], d)
             sh(["git", "add", "-A"], d)
             sh(["git", "-c", "user.email=q@x", "-c", "user.name=q", "commit", "-qm", "orig"], d)
-            sh([sys.executable, os.path.join(common.CLEAT, "quality/bin/attach.py"), "--into", "."], d)
+            sh([sys.executable, os.path.join(common.CLEAT, "quality/bin/attach.py"), "--into", ".", "--no-project-rules"], d)
             sh(["git", "add", "-A"], d)
             sh(["git", "-c", "user.email=q@x", "-c", "user.name=q", "commit", "-qm", "attach"], d)
             for dp, _, fs in os.walk(os.path.join(common.DATA, variant, c)):

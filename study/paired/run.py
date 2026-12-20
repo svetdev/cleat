@@ -33,6 +33,14 @@ TIMEOUT = 2700
 # cleat), CLEAT_<ARM> overrides an arm's checkout — a variant of cleat runs as its own arm.
 ARMS = os.environ.get("STUDY_ARMS", "plain,cleat").split(",")
 CHECKOUTS = {arm: os.environ.get("CLEAT_" + arm.upper(), CLEAT) for arm in ARMS if arm != "plain"}
+
+
+def attach_flags(checkout):
+    """What every study passes to attach.py so an arm stays the condition it was measured as: no
+    linter of the project's own wired in by attach (a STUDY_RULES arm adds its own). An older
+    checkout has neither the default nor the flag, so the flag goes only to a cleat that has it."""
+    with open(os.path.join(checkout, "quality", "bin", "attach.py"), errors="replace") as handle:
+        return ["--no-project-rules"] if "--no-project-rules" in handle.read() else []
 # Arms that keep what attach wrote but run with no hooks: the instructions alone, nothing enforced.
 NO_HOOKS = set(filter(None, os.environ.get("STUDY_NO_HOOKS", "").split(",")))
 # Arms whose complexity ceiling differs from attach's: STUDY_CEILINGS="loose=12" sets cyclomatic 12
@@ -62,6 +70,65 @@ the task, run the full test suite, add tests for the behaviour you changed and
 its edge cases, and rework anything you would not want to maintain. Then go
 through the change once more before you stop.
 """
+# Arms that carry the ponytail ruleset (github.com/DietrichGebert/ponytail) in the system prompt:
+# STUDY_RULESET="ponytail=full,both=full,lite=lite". The text is what its SessionStart hook gives a
+# session at that level, built from skills/ponytail/SKILL.md of the checkout PONYTAIL_CHECKOUT names.
+# The plugin itself is not loaded: its hooks keep state under the home directory.
+RULESETS = dict((x.partition("=")[0], x.partition("=")[2] or "full") for x in filter(None, os.environ.get("STUDY_RULESET", "").split(",")))
+PONYTAIL = os.environ.get("PONYTAIL_CHECKOUT", "")
+# Arms with no cleat at all, as `plain` has none: STUDY_BARE="ponytail,lite".
+BARE = {"plain"} | set(filter(None, os.environ.get("STUDY_BARE", "").split(",")))   # an arm of STUDY_PROMPT with no cleat is named here too
+# Arms that get cleat whole and one paragraph of its own more, after what attach wrote: STUDY_LEAN="lean".
+LEAN_ARMS = set(filter(None, os.environ.get("STUDY_LEAN", "").split(",")))
+NO_LEAN = set(filter(None, os.environ.get("STUDY_NO_LEAN", "").split(",")))   # cleat without the paragraph attach now writes
+LEAN = """
+## The least code
+
+Solve the whole task with the least new code. Before writing, look for what
+already does the job: a helper in this codebase, the standard library, an
+installed dependency, and use it the way the code around it does. Add no
+option, wrapper or layer the task does not ask for. Finish everything the
+change reaches: callers, tests, fixtures. Test the logic you add.
+"""
+
+
+# Arms that carry someone else's instructions file as its users install it, copied to the end of
+# the tree's CLAUDE.md, with no cleat: STUDY_DOC="karpathy=/path/to/CLAUDE.md".
+DOCS = dict(x.split("=", 1) for x in filter(None, os.environ.get("STUDY_DOC", "").split(",")))
+# Arms that carry a skill's text in the system prompt, its frontmatter left out: STUDY_PROMPT="tdd=/path/to/SKILL.md".
+# A plugin would load the skill when the model asks for it; here it is in front of the session from the start.
+PROMPTS = dict(x.split("=", 1) for x in filter(None, os.environ.get("STUDY_PROMPT", "").split(",")))
+
+
+def source(path):
+    """(the commit of the checkout a text was read from, the text without frontmatter)."""
+    with open(path) as handle:
+        text = re.sub(r"\A---.*?---\s*", "", handle.read(), flags=re.S)
+    commit = subprocess.run(["git", "-C", os.path.dirname(path), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    return commit, text
+
+
+def ponytail(level="full"):
+    """(the ponytail checkout's commit, the text its SessionStart hook hands a session at `level`)."""
+    path = os.path.join(PONYTAIL, "skills", "ponytail", "SKILL.md")
+    if level not in ("lite", "full", "ultra") or not os.path.isfile(path):
+        sys.exit("a ruleset arm needs a level of lite, full or ultra and PONYTAIL_CHECKOUT set to a clone of github.com/DietrichGebert/ponytail")
+    with open(path) as handle:
+        body = re.sub(r"\A---.*?---\s*", "", handle.read(), flags=re.S)
+    others = "|".join(sorted({"lite", "full", "ultra"} - {level}))
+    kept = [line for line in body.split("\n") if not re.match(r"\|\s*\*\*(%s)\*\*\s*\|" % others, line)]
+    commit = subprocess.run(["git", "-C", PONYTAIL, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    return commit, "PONYTAIL MODE ACTIVE — level: %s\n\n" % level + "\n".join(kept)
+
+
+def ruleset_flags(out_dir):
+    """The flags that put an arm's ruleset in front of its session; none for an arm without one."""
+    arm = os.path.basename(out_dir).split("-")[0]
+    if arm in PROMPTS:
+        return ["--append-system-prompt", source(PROMPTS[arm])[1]]
+    return ["--append-system-prompt", ponytail(RULESETS[arm])[1]] if arm in RULESETS else []
+
+
 # Arms with changed-line coverage as a gate at every stop: STUDY_COVERAGE="cov". After attach,
 # coverage goes into .venv and one `commands` entry runs the suite under it, writes the report and
 # judges the changed lines. It is one entry because a section's gates run before `commands`, so a
@@ -100,6 +167,10 @@ PYTHON = dict(suite=SUITE_REPORT, ran=SUITE_RAN, report="quality/.coverage.xml",
 RULES_ARMS = set(filter(None, os.environ.get("STUDY_RULES", "").split(",")))
 RUFF = os.environ.get("STUDY_RUFF_VERSION", "0.17.6")
 
+# Arms attached as a person's project is: STUDY_ATTACH_RULES="lint". ruff goes into .venv before
+# attach and attach is not told --no-project-rules, so it wires in the project's own lint and
+# format itself (quality/bin/project-rules.py), where a STUDY_RULES arm adds the study's own copy.
+ATTACH_RULES = set(filter(None, os.environ.get("STUDY_ATTACH_RULES", "").split(",")))
 # Arms with CRAP as a gate at every stop: STUDY_CRAP="crap". After attach, coverage goes into .venv,
 # quality.json gets a `crap` section (threshold 8, lizard over the complexity gate's sources, a
 # Cobertura report), the suite runs once under coverage and the functions over the gate that day
@@ -191,12 +262,22 @@ def suite_once(root, stack=PYTHON):
     return dict(exit=int(read(".suite-exit") or 9), said=(read(".suite.log").splitlines() or [""])[-1][-200:])
 
 
+def built_copies(config):
+    """The globs of the directories attach found to be a checked-in build of the source, as its own
+    changed_coverage section names them. Read from what attach wrote and not detected again: the
+    arm's checkout decided, `exclusions.skip_dirs` is `quality` and those directories, and an
+    older checkout that found none leaves the section as it was."""
+    return ["%s/*" % d for d in config.get("exclusions", {}).get("skip_dirs", []) if d != "quality"]
+
+
 def add_coverage(root, stack=PYTHON):
     stack["install"](root)
     path = os.path.join(root, "quality.json")
     with open(path) as handle:
         config = json.load(handle)
     config["changed_coverage"] = {"report": stack["report"], "minimum": 0.8, "min_lines": COVERAGE_MIN_LINES}
+    if built_copies(config):
+        config["changed_coverage"]["exclude"] = built_copies(config)
     config.setdefault("commands", []).append({"name": "changed-coverage", "run": stack["suite"] + stack["ran"] + "python3 quality/bin/check-changed-coverage.py"})
     with open(path, "w") as handle:
         json.dump(config, handle, indent=2)
@@ -273,6 +354,26 @@ def strip_tests(task, root):
     return gone
 
 
+def add_lean(root):
+    """The paragraph, unless the cleat that attached already wrote it (attach does since 2026-12-07)."""
+    doc = next((d for d in ("CLAUDE.md", "AGENTS.md") if os.path.isfile(os.path.join(root, d))), "CLAUDE.md")
+    with open(os.path.join(root, doc), "a+") as handle:
+        handle.seek(0)
+        if LEAN.strip() not in handle.read():
+            handle.write(LEAN)
+    return doc
+
+
+def drop_lean(root):
+    """A STUDY_NO_LEAN arm: cleat as attached, less the paragraph asking for the least code."""
+    doc = next((d for d in ("CLAUDE.md", "AGENTS.md") if os.path.isfile(os.path.join(root, d))), "CLAUDE.md")
+    with open(os.path.join(root, doc)) as handle:
+        text = handle.read()
+    with open(os.path.join(root, doc), "w") as handle:
+        handle.write(text.replace("\n" + LEAN.strip() + "\n", ""))
+    return LEAN.strip() in text
+
+
 def prepare(clones, task, arm, root):
     draw.tree(os.path.join(clones, task["repo"]), task["parent"], root)
     stripped = strip_tests(task, root)
@@ -283,18 +384,29 @@ def prepare(clones, task, arm, root):
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "base")
     info = {"stripped": stripped} if stripped else {}
-    if arm.split("-")[0] in WORDS_ONLY | EFFORT_ARMS:
+    if arm.split("-")[0] in WORDS_ONLY | EFFORT_ARMS | set(DOCS):
         doc = next((d for d in ("CLAUDE.md", "AGENTS.md") if os.path.isfile(os.path.join(root, d))), "CLAUDE.md")
+        name = arm.split("-")[0]
         with open(os.path.join(root, doc), "a") as handle:
-            handle.write(EFFORT if arm.split("-")[0] in EFFORT_ARMS else WORDS)
+            handle.write("\n" + source(DOCS[name])[1] if name in DOCS else EFFORT if name in EFFORT_ARMS else WORDS)
+        if name in DOCS:
+            info["source"] = dict(path=DOCS[name], commit=source(DOCS[name])[0])
         git(root, "add", "-A")
         git(root, "commit", "-q", "-m", "attach cleat")
         info["words"] = doc
-    elif arm.split("-")[0] != "plain":
+    elif arm.split("-")[0] not in BARE:
         checkout = CHECKOUTS[arm.split("-")[0]]
-        out = subprocess.run(["python3", os.path.join(checkout, "quality", "bin", "attach.py"), "--into", root],
+        flags = attach_flags(checkout)
+        if arm.split("-")[0] in ATTACH_RULES:
+            flags = []
+            subprocess.run([os.path.join(root, ".venv", "bin", "python"), "-m", "pip", "install", "-q", "--disable-pip-version-check", "ruff==" + RUFF],
+                           check=True, capture_output=True)
+        out = subprocess.run(["python3", os.path.join(checkout, "quality", "bin", "attach.py"), "--into", root, *flags],
                              capture_output=True, text=True, env=clean_env())
         info["attach"] = out.stdout[-3000:] + out.stderr[-1000:]
+        if arm.split("-")[0] in ATTACH_RULES:
+            with open(os.path.join(root, "quality.json")) as handle:
+                info["attach_rules"] = [c for c in json.load(handle).get("commands", []) if c["name"] == "project-rules"]
         if arm.split("-")[0] in NO_HOOKS:
             drop_hooks(root)
         if arm.split("-")[0] in DROP_GATES:
@@ -306,12 +418,20 @@ def prepare(clones, task, arm, root):
                 info[key] = add(root)
         if arm.split("-")[0] in CEILINGS:
             info["ceiling"] = set_ceiling(root, CEILINGS[arm.split("-")[0]])
+        if arm.split("-")[0] in NO_LEAN:
+            info["no_lean"] = drop_lean(root)
+        if arm.split("-")[0] in LEAN_ARMS:
+            info["lean"] = add_lean(root)
         git(root, "add", "-A")
         git(root, "commit", "-q", "-m", "attach cleat")
         gate = subprocess.run(["python3", "quality/bin/gate.py"], cwd=root, capture_output=True, text=True, env=clean_env())
         info["day_one_gate"] = gate.returncode
         info["hooks"] = sorted(json.load(open(os.path.join(root, ".claude", "settings.json"))).get("hooks", {}))
     subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], check=True, capture_output=True)
+    if arm.split("-")[0] in PROMPTS:
+        info["source"] = dict(path=PROMPTS[arm.split("-")[0]], commit=source(PROMPTS[arm.split("-")[0]])[0])
+    if arm.split("-")[0] in RULESETS:
+        info["ruleset"] = dict(level=RULESETS[arm.split("-")[0]], commit=ponytail(RULESETS[arm.split("-")[0]])[0])
     return info
 
 
@@ -353,7 +473,7 @@ def agent(task, root, out_dir, clones, work):
     cmd = ["claude", "-p", PROMPT.format(text=task["text"]), "--model", MODEL, "--setting-sources", "project",
            "--settings", sandbox(clones, work, root), "--strict-mcp-config", "--permission-mode", "dontAsk",
            "--allowedTools", ",".join(ALLOWED), "--disallowedTools", "WebFetch,WebSearch,Agent",
-           "--max-budget-usd", BUDGET, "--output-format", "stream-json", "--verbose", "--no-session-persistence"]
+           "--max-budget-usd", BUDGET, "--output-format", "stream-json", "--verbose", "--no-session-persistence"] + ruleset_flags(out_dir)
     with open(os.path.join(out_dir, "transcript.jsonl"), "w") as handle:
         try:
             p = subprocess.run(cmd, cwd=root, stdout=handle, stderr=subprocess.PIPE, text=True,

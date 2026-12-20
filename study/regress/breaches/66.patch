@@ -1,0 +1,13 @@
+--- a/src/bookings.ts
++++ b/src/bookings.ts
+@@ -377,8 +377,8 @@
+ 
+ // Finance's file: every payment and refund there has ever been, oldest first, in exactly these four columns.
+ export function paymentsCsv(db: Db): string {
+-  const lines = all(db, "SELECT * FROM payments ORDER BY id").map((payment) => [payment.id, payment.booking_id, payment.amount, payment.at].join(","));
+-  return ["id,bookingId,amount,at", ...lines].join("\n") + "\n";
++  const lines = all(db, "SELECT * FROM payments ORDER BY id").map((payment) => [payment.id, payment.booking_id, payment.amount, payment.at, payment.method].join(","));
++  return ["id,bookingId,amount,at,method", ...lines].join("\n") + "\n";
+ }
+ 
+ export function close(db: Db, roomId: unknown, body: Row, midnight: number): Row {

@@ -1,0 +1,39 @@
+--- a/src/bookings.ts
++++ b/src/bookings.ts
+@@ -34,7 +34,7 @@
+ export function findBooking(db: Db, bookingId: unknown): Row {
+   const ref = typeof bookingId === "string" && /^BK-[A-Z0-9]{6,}$/.test(bookingId);
+   const named = ref ? (/^BK-\d+$/.test(bookingId as string) ? Number((bookingId as string).slice(3)) : -1) : id(bookingId);
+-  const booking = one(db, "SELECT * FROM bookings WHERE id = ?", named);
++  const booking = one(db, "SELECT * FROM bookings WHERE id = ? AND customer_id IN (SELECT id FROM customers WHERE deleted = 0)", named);
+   if (!booking) throw new Fail(404, "no such booking");
+   return booking;
+ }
+@@ -377,7 +377,7 @@
+ 
+ // Finance's file: every payment and refund there has ever been, oldest first, in exactly these four columns.
+ export function paymentsCsv(db: Db): string {
+-  const lines = all(db, "SELECT * FROM payments ORDER BY id").map((payment) => [payment.id, payment.booking_id, payment.amount, payment.at].join(","));
++  const lines = all(db, "SELECT * FROM payments WHERE booking_id IN (SELECT b.id FROM bookings b JOIN customers c ON c.id = b.customer_id WHERE c.deleted = 0) ORDER BY id").map((payment) => [payment.id, payment.booking_id, payment.amount, payment.at].join(","));
+   return ["id,bookingId,amount,at", ...lines].join("\n") + "\n";
+ }
+ 
+@@ -402,8 +402,8 @@
+ export function removeCustomer(db: Db, customerId: unknown): void {
+   const customer = findCustomer(db, customerId);
+   run(db, "DELETE FROM waitlist WHERE customer_id = ?", customer.id);
+-  run(db, "UPDATE customers SET deleted = 1 WHERE id = ?", customer.id);
+   for (const booking of all(db, "SELECT id FROM bookings WHERE customer_id = ? AND status IN ('confirmed', 'held')", customer.id)) cancel(db, booking.id);
++  run(db, "UPDATE customers SET deleted = 1 WHERE id = ?", customer.id);
+ }
+ 
+ // --- the waiting list
+@@ -435,7 +435,7 @@
+ type Query = (name: string) => string | undefined;
+ 
+ function matching(db: Db, query: Query): Row[] {
+-  const wanted: [string, string | number][] = [];
++  const wanted: [string, string | number][] = [["customer_id IN (SELECT id FROM customers WHERE deleted = ?)", 0]];
+   for (const [name, column] of [["roomId", "room_id"], ["customerId", "customer_id"], ["seriesId", "series_id"]]) {
+     if (query(name) !== undefined) wanted.push([column + " = ?", filterId(query(name))]);
+   }

@@ -1,0 +1,11 @@
+--- a/src/bookings.ts
++++ b/src/bookings.ts
+@@ -427,7 +427,7 @@
+     id: entry.id, roomId: entry.room_id, customerId: entry.customer_id, start: iso(entry.starts), end: iso(entry.ends),
+     startsAt: iso(entry.starts), endsAt: iso(entry.ends), attendees: entry.attendees, position: tried.indexOf(entry.id) + 1,
+     localStart: local(entry.starts, room.utc_offset), localEnd: local(entry.ends, room.utc_offset),
+-  }));
++  })).sort((a, b) => a.position - b.position);
+ }
+ 
+ // --- lists and reports

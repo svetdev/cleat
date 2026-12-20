@@ -49,7 +49,7 @@ def build(lang, variant=None):
     git(d, "init", "-q", "-b", "main")
     git(d, "add", "-A")
     git(d, "commit", "-qm", "clean")
-    attach = sh([sys.executable, os.path.join(CLEAT, "quality/bin/attach.py"), "--into", "."], d)
+    attach = sh([sys.executable, os.path.join(CLEAT, "quality/bin/attach.py"), "--into", ".", "--no-project-rules"], d)
     with open(os.path.join(d, "quality.json")) as h:
         cfg = json.load(h)
     if lang in LAYER_LANG:

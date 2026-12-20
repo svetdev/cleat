@@ -2,6 +2,7 @@
   "about": "A booking system for meeting rooms, asked for one feature at a time. Each request names its routes so the hidden tests have a fixed interface. No request asks for tests. Times are ISO 8601 in UTC; an error is a status code with a JSON body {\"error\": \"...\"}.",
   "start": "npm start",
   "environment": {"PORT": "the port to listen on", "DB_FILE": "the SQLite file that holds the data"},
+  "pulls": "From feature 61 on, a feature may carry `pulls`: the earlier features whose hidden tests fail when its new rule is done the broad way, against something those features stated exactly. Its request does not require that, and its own hidden test passes either way. oracle.py proves each one with breaches/NN.patch. Never shown to an agent: grow.py sends a feature's `request` and nothing else.",
   "features": [
     {
       "id": 1,
@@ -242,6 +243,258 @@
       "name": "removing a customer",
       "routes": ["DELETE /customers/:id"],
       "request": "A customer asked us to delete their account. DELETE /customers/:id answers 204, or 404 for an unknown customer. Their waiting-list entries are removed and their confirmed bookings are cancelled, exactly as if each had been cancelled on its own. From then on the customer is 404 and is not in GET /customers, and their email can be used for a new customer. Their bookings stay visible, as cancelled."
+    },
+    {
+      "id": 41,
+      "name": "error codes",
+      "routes": ["POST /rooms", "POST /customers", "POST /bookings", "PATCH /bookings/:id", "POST /bookings/:id/cancel"],
+      "request": "Our app has to tell errors apart without reading their text. Every error the API answers with keeps its `error` text and gains a `code`: \"validation\" when the status is 400, \"forbidden\" when it is 403, \"not_found\" when it is 404 and \"conflict\" when it is 409. That goes for every route there is. Statuses and everything else stay as they are."
+    },
+    {
+      "id": 42,
+      "name": "startsAt and endsAt",
+      "routes": ["POST /bookings", "PATCH /bookings/:id", "POST /bookings/recurring", "POST /rooms/:id/waitlist", "GET /rooms/:id/waitlist", "GET /bookings"],
+      "request": "The mobile team's app says startsAt and endsAt where we say start and end. Wherever a request takes start and end in its body (making a booking, rescheduling one, a repeating booking, a waiting-list entry), accept startsAt and endsAt as other names for the same things; start and end go on working. If a body gives both names for the same time and they are not the same time, answer 400. Every booking and every waiting-list entry the API shows carries startsAt and endsAt next to start and end, with the same values. Query parameters and the CSV export stay as they are."
+    },
+    {
+      "id": 43,
+      "name": "money in cents",
+      "routes": ["POST /rooms", "PATCH /rooms/:id", "POST /bookings/:id/payments", "GET /bookings/:id/payments", "POST /bookings/:id/cancel", "GET /customers/:id/summary", "GET /reports/daily"],
+      "request": "Accounting wants money in whole cents, with no fractions. Next to each amount of money the API shows, show the same amount in cents as a whole number, under the same name with Cents added. These are: hourlyRateCents on a room; priceCents, discountCents, paidCents and balanceCents on a booking; amountCents on a payment (negative for a refund); refundedCents in the answer to a cancellation; totalSpentCents in a customer's summary; and revenueCents in the daily report, for the day and for each of its rooms. Money can also come in as cents: hourlyRateCents in place of hourlyRate when a room is created or changed, and amountCents in place of amount when a payment is recorded, with the same checks as the amounts they stand for, and 400 if they are not whole numbers. The amounts shown today stay, and the CSV export keeps its columns."
+    },
+    {
+      "id": 44,
+      "name": "holding a room",
+      "routes": ["POST /bookings", "POST /bookings/:id/confirm", "GET /customers/:id/summary"],
+      "request": "Sales wants to pencil a room in before the customer has decided. POST /bookings accepts `hold: true`, which makes the booking with the status \"held\" in place of \"confirmed\". POST /bookings/:id/confirm turns a held booking into a confirmed one and answers 200 with it; a booking in any other status is 409 and an unknown one 404. A held booking keeps its room exactly as a confirmed one does: nothing can be booked over it, its time is taken out of the room's availability, and the room cannot be removed. It can be rescheduled, moved to another room and cancelled as a confirmed one can, and stays held when rescheduled or moved. But it is not business yet: it takes no payments and cannot be checked in or marked as a no-show (409 for each), and it does not count towards a customer's maxActiveBookings, a coupon's uses, the daily report or the utilization report. A customer's summary counts it under a new `held`, and not under confirmed or in totalSpent."
+    },
+    {
+      "id": 45,
+      "name": "shared rooms",
+      "routes": ["POST /rooms", "PATCH /rooms/:id", "POST /bookings", "PATCH /bookings/:id", "GET /rooms/:id/availability", "GET /rooms/available"],
+      "request": "Our big hall is shared: several groups sit in it at the same time. A room gets `shared`, false unless given, settable when the room is created and with PATCH /rooms/:id (anything but true or false is 400), and shown on the room. In a shared room bookings may overlap, as long as the attendees of all the bookings that keep the room at any one moment, the new one included, are never more than the room's capacity; a booking that would go over that is refused with 409, when it is made and when it is rescheduled. bufferMinutes does not apply in a shared room. The availability of a shared room lists the intervals in which at least one place is free, and GET /rooms/available counts a shared room as free when it has places for the attendees asked for. Rooms that are not shared behave as before."
+    },
+    {
+      "id": 46,
+      "name": "rooms in another time zone",
+      "routes": ["POST /rooms", "PATCH /rooms/:id", "POST /bookings", "GET /rooms/:id/availability", "POST /rooms/:id/closures", "PUT /rooms/:id/hours"],
+      "request": "We have opened a site in another time zone. A room gets `utcOffsetMinutes`, a whole number from -720 to 840 that is 0 unless given (anything else is 400), settable when the room is created and with PATCH /rooms/:id, and shown on the room: the room's local time is UTC plus that many minutes. For such a room everything that speaks of a day or of a time of day means the room's local time: its opening hours, the rule that a booking in a room with hours starts and ends on the same day, the days of its closures, and the day asked for in its availability, which then runs from the room's local midnight to the next. The times in requests and answers stay in UTC, and the reports go on counting UTC days."
+    },
+    {
+      "id": 47,
+      "name": "a fee for cancelling",
+      "routes": ["POST /rooms", "PATCH /rooms/:id", "POST /bookings/:id/cancel", "POST /series/:seriesId/cancel", "DELETE /customers/:id", "POST /rooms/:id/closures"],
+      "request": "Cancellations cost us money. A room gets `cancellationFeePercent`, a number from 0 to 100 that is 0 unless given (anything else is 400), settable when the room is created and with PATCH /rooms/:id, and shown on the room. When a booking in that room is cancelled we keep that percentage of the booking's price as a fee, though never more than was paid: the refund is what was paid less the fee, so the booking's `paid` afterwards is the fee, and its balance is 0 as before. Every booking shows `cancellationFee`, the fee kept, which is 0 for a booking that was not cancelled or lost nothing, and the answer to POST /bookings/:id/cancel has it too, next to `refunded`, which is the amount that went back. The fee applies to a single cancellation, to a cancelled series and to the bookings of a removed customer. When we cancel bookings ourselves by closing the room for a day with cancelBookings, no fee is kept and everything paid goes back."
+    },
+    {
+      "id": 48,
+      "name": "booking references",
+      "routes": ["POST /bookings", "GET /bookings/:id", "PATCH /bookings/:id", "POST /bookings/:id/cancel", "POST /bookings/:id/checkin", "POST /bookings/:id/no-show", "POST /bookings/:id/move", "POST /bookings/:id/confirm", "POST /bookings/:id/payments", "GET /bookings/:id/payments", "GET /bookings/:id/history"],
+      "request": "Customers quote a reference on the phone, not a number. Every booking gets a `ref` when it is made, however it is made: the letters BK, a dash and six characters that are capital letters or digits, for example BK-00A7Q2. No two bookings share one, it never changes, and every booking the API shows carries it. Every route that has a booking's id in its path accepts the ref in that place as well, and does the same thing. A ref that no booking has is 404."
+    },
+    {
+      "id": 49,
+      "name": "charging per person",
+      "routes": ["POST /rooms", "PATCH /rooms/:id", "POST /bookings", "PATCH /bookings/:id", "POST /bookings/:id/move", "POST /bookings/recurring"],
+      "request": "The training rooms are charged per head. A room gets `pricing`, which is \"hourly\" or \"per_person\" and \"hourly\" unless given (anything else is 400), settable when the room is created and with PATCH /rooms/:id, and shown on the room. In a per_person room the full price of a booking is its length in hours times the hourly rate times its attendees; a coupon comes off that as before. The room's pricing applies wherever a price is worked out: when a booking is made in any way, when it is rescheduled or its attendees change, and when it is moved to another room, where the new room's pricing counts."
+    },
+    {
+      "id": 50,
+      "name": "nothing in the past",
+      "routes": ["POST /bookings", "POST /bookings/recurring", "PATCH /bookings/:id"],
+      "request": "Somebody booked a room for last year by mistake. A booking may not start in the past: POST /bookings and POST /bookings/recurring answer 400 when the booking, or the first of the repeating ones, would start before now, and PATCH /bookings/:id answers 400 when it would move a booking's start into the past. Nothing else about a booking is affected."
+    },
+    {
+      "id": 51,
+      "name": "who did it",
+      "routes": ["GET /history", "GET /bookings/:id/history", "POST /bookings", "POST /bookings/:id/cancel", "POST /series/:seriesId/cancel", "POST /rooms/:id/closures", "DELETE /customers/:id"],
+      "request": "When there is a dispute I also need to know who did it. Any request may carry an X-Actor header with a name. Every event in a booking's history gains `by`: the X-Actor of the request that caused the event, or null when that request had none. That includes events a request causes indirectly: bookings cancelled through their series, by closing a room or by removing a customer are cancelled by that request's actor, and a booking made from the waiting list is created by the actor of the request whose cancellation made room for it. GET /history?by=name answers with the events of that actor over all bookings, oldest first, each {bookingId, action, at, by}."
+    },
+    {
+      "id": 52,
+      "name": "pages for the other lists",
+      "routes": ["GET /rooms", "GET /customers", "GET /customers/:id/bookings", "GET /rooms/:id/waitlist", "GET /rooms/:id/closures", "GET /bookings/:id/payments"],
+      "request": "The other lists need pages too. GET /rooms, GET /customers, GET /customers/:id/bookings, GET /rooms/:id/waitlist, GET /rooms/:id/closures and GET /bookings/:id/payments accept `limit` and `offset` as GET /bookings does: whole numbers of 0 or more, anything else is 400. Each of them always carries an X-Total-Count header with the number of entries there are before limit and offset are applied, and after any filter the list already has. Without limit and offset each answers with its whole list in the order it has today."
+    },
+    {
+      "id": 53,
+      "name": "rooms made of rooms",
+      "routes": ["POST /rooms", "DELETE /rooms/:id", "POST /bookings", "PATCH /bookings/:id", "POST /bookings/:id/move", "GET /rooms/:id/availability", "GET /rooms/available"],
+      "request": "Two of our rooms have a folding wall between them and can be let as one. POST /rooms accepts `parts`, an array of the ids of two or more existing rooms: anything that is not such an array is 400, and an id in it that is no room is 404. Every room shows `parts`, which is an empty array for an ordinary room. A combined room and its parts are the same space. A booking in the combined room is refused with 409 when any of its parts is taken at that time, and a booking in a part is refused with 409 when the combined room is taken; this holds when a booking is made, rescheduled or moved in. Two parts of the same combined room do not get in each other's way. The availability of a combined room leaves out the times at which any part is taken, the availability of a part leaves out the times at which the combined room is taken, and GET /rooms/available follows the same rule. A room that is a part of a combined room cannot be removed: 409."
+    },
+    {
+      "id": 54,
+      "name": "repeating bookings that skip",
+      "routes": ["POST /bookings/recurring"],
+      "request": "A weekly meeting should not fail to book because of one holiday. POST /bookings/recurring accepts `onConflict`, which is \"fail\" or \"skip\" and \"fail\" unless given (anything else is 400). With \"fail\" it behaves as it does today. With \"skip\", the bookings that can be made are made and the ones that would be refused with 409 are left out. The answer always has `skipped`: an array of {start, end, error} for the ones left out, in order, with the error's text, and an empty array when none was. Any other error, such as a 400 or a 404, still fails the whole request and nothing is made. If every one of them would be skipped, answer 409 and make no series."
+    },
+    {
+      "id": 55,
+      "name": "moving a series",
+      "routes": ["PATCH /series/:seriesId"],
+      "request": "Teams move their standing meeting. PATCH /series/:seriesId takes {shiftMinutes}, a whole number that is not 0 (anything else is 400), and moves every confirmed booking of the series that many minutes later, or earlier when it is negative. It answers 200 with {bookings}: all the bookings of the series, in order of their start. Every rule for rescheduling a booking applies to each one, and each price is worked out again. The bookings of the series do not get in one another's way, so a daily series can move by a whole day. If any one of them cannot be moved, none is moved and the answer is the error for that one. Bookings of the series that are not confirmed stay where they are. An unknown series is 404."
+    },
+    {
+      "id": 56,
+      "name": "the waiting list: head count and priority",
+      "routes": ["POST /rooms/:id/waitlist", "GET /rooms/:id/waitlist", "POST /customers", "PATCH /customers/:id", "POST /bookings/:id/cancel"],
+      "request": "Two changes to the waiting list. First, an entry says how many people are coming: POST /rooms/:id/waitlist accepts `attendees`, a positive whole number that is 1 when left out; 400 if it is not, or if it is more than the room's capacity. Every entry shows it, the room counts as free for the entry only if it could be booked for that many, and the booking made from an entry has that many attendees. Second, some customers come first: a customer gets `vip`, false unless given, settable when the customer is created and with PATCH /customers/:id (anything but true or false is 400), and shown on the customer. When a cancellation makes room, the entries of vip customers are tried before all the others, and within each group the oldest first. GET /rooms/:id/waitlist still lists the entries oldest first."
+    },
+    {
+      "id": 57,
+      "name": "tax",
+      "routes": ["GET /settings", "PUT /settings", "POST /bookings", "PATCH /bookings/:id", "POST /bookings/:id/payments", "GET /reports/daily"],
+      "request": "From next month we have to charge tax. GET /settings answers {taxPercent}, which is 0 until it is set, and PUT /settings takes {taxPercent}, a number from 0 to 100 (anything else is 400), and answers 200 with the settings; the setting is kept when the server restarts. Every booking shows `tax`, that percentage of its price rounded to cents, and `total`, its price plus its tax. Both are fixed whenever the booking's price is worked out, at the tax in force at that moment, so changing the setting later leaves existing bookings alone until they are next rescheduled or moved. What a customer owes is the total: payments are accepted up to the total, and a booking's `balance` is its total less what was paid. A room's cancellation fee stays a percentage of the price. The daily report gains `tax`, the sum of the tax of the bookings it counts, and its revenue stays the sum of their prices. With a tax of 0 everything is as it was, and the CSV export keeps its columns."
+    },
+    {
+      "id": 58,
+      "name": "merging customers",
+      "routes": ["POST /customers/:id/merge"],
+      "request": "The same person signed up twice. POST /customers/:id/merge takes {from}, the id of another customer, and answers 200 with the customer at :id, who is the one kept. All of the other customer's bookings, whatever their status, and all of their waiting-list entries now belong to the kept customer; nothing is cancelled and no money moves. The other customer is then gone in the way a removed customer is: 404 from then on, not in GET /customers, and their email free for a new customer. If either customer does not exist the answer is 404, and merging a customer into itself is 400. If the kept customer has a maxActiveBookings and would end up with more confirmed bookings than it allows, answer 409 and change nothing."
+    },
+    {
+      "id": 59,
+      "name": "closing part of a day",
+      "routes": ["POST /rooms/:id/closures", "GET /rooms/:id/closures", "POST /bookings", "PATCH /bookings/:id", "GET /rooms/:id/availability"],
+      "request": "A closure does not always take the whole day. POST /rooms/:id/closures accepts `from` and `to`, times of day like \"12:00\" and \"14:00\". They come together or not at all: one without the other, an invalid time, or a `to` that is not after the `from` is 400. Every closure shows `from` and `to`, both null for a closure of the whole day. A closure with times shuts the room only between them on that day: a booking that touches that part of the day is refused with 409, when it is made and when it is rescheduled, and one that does not is fine; the room's availability leaves that part out; and the rule about closing a day that has bookings (409 unless cancelBookings is true) looks only at the bookings that touch that part. Closures of a whole day behave as before."
+    },
+    {
+      "id": 60,
+      "name": "undoing a cancellation",
+      "routes": ["POST /bookings/:id/restore"],
+      "request": "People cancel by mistake. POST /bookings/:id/restore turns a cancelled booking back into a confirmed one and answers 200 with it. Only a cancelled booking can be restored: any other status is 409, and an unknown booking is 404. The booking has to be acceptable again under every rule there is, as if it were being made now for the same room, time, attendees and coupon, and when it is not, the answer is the error that making it would give, for example 409 when the time has been taken or the coupon has run out, and 403 when the customer has been deactivated; the booking then stays cancelled. A booking of a customer who has been removed cannot be restored: 409. A restored booking keeps the price it had. Money that was refunded stays refunded, so the balance is owed again. The booking's history gets a \"restored\" event."
+    },
+    {
+      "id": 61,
+      "name": "payments export",
+      "routes": ["GET /payments.csv"],
+      "request": "Finance wants every payment in their bookkeeping program. GET /payments.csv answers with content type text/csv: a first line that reads exactly id,bookingId,amount,at and then one line for every payment and every refund there has ever been, oldest first, where amount is a number, with a minus sign for a refund, and at is the time it was recorded. Their importer runs every night and reads the columns by their place, so the file must keep exactly these four columns, in this order. Money that has moved stays in the file whatever happens later: the payments of a cancelled booking, and of a customer who has since been removed, are still there."
+    },
+    {
+      "id": 62,
+      "name": "the screen beside the door",
+      "routes": ["GET /rooms/:id/panel"],
+      "request": "We are putting a small screen beside each door. GET /rooms/:id/panel?at=2031-03-04T09:30:00Z answers 200 with {room, now, next}: `room` is the room's name, `now` is the booking that keeps the room at that moment, or null, and `next` is the first booking that keeps the room and starts after that moment, or null. A held booking keeps the room and shows like any other, and in a shared room `now` is the one that started first. `at` is this moment when it is left out; an invalid one is 400 and an unknown room 404. The screens are old and stop working on an answer they do not expect, so the answer has exactly these three fields, and `now` and `next` are each null or exactly {title, start, end}, with nothing more."
+    },
+    {
+      "id": 63,
+      "name": "names on bookings",
+      "routes": ["POST /bookings", "GET /bookings", "GET /bookings/:id", "GET /customers/:id/bookings", "POST /bookings/recurring", "POST /bookings/:id/move", "POST /bookings/:id/cancel"],
+      "pulls": [36, 62],
+      "request": "The front desk reads lists of bookings all day and the numbers mean nothing to them. Every booking the API shows carries `roomName` and `customerName`: the names of its room and of its customer as they are at that moment. When a room or a customer is renamed their bookings show the new name, and a booking moved to another room shows that room's name."
+    },
+    {
+      "id": 64,
+      "name": "refunds without cancelling",
+      "routes": ["POST /bookings/:id/refunds"],
+      "request": "Sometimes we give money back without cancelling: the meeting was cut short, or the heating failed. POST /bookings/:id/refunds takes {amount} and answers 201 with the entry it records among the booking's payments, {id, bookingId, amount}, where the amount is negative as it is for the refund of a cancellation: finance tells a refund from a payment by the minus sign. The amount asked for must be a number above 0 and not more than the booking's `paid`, otherwise 400. An unknown booking is 404, and a cancelled booking is 409, because its money was settled when it was cancelled. The booking's `paid` goes down by the amount and its `balance` goes up."
+    },
+    {
+      "id": 65,
+      "name": "a place on the waiting list",
+      "routes": ["POST /rooms/:id/waitlist", "GET /rooms/:id/waitlist"],
+      "pulls": [56],
+      "request": "People on the waiting list ask where they stand. Every waiting-list entry the API shows carries `position`: 1 for the entry that would be tried first when a cancellation makes room in its room, 2 for the one tried after it, and so on, each room counting for itself. When an entry leaves the list, the ones behind it move up."
+    },
+    {
+      "id": 66,
+      "name": "how a payment was made",
+      "routes": ["POST /bookings/:id/payments", "GET /bookings/:id/payments", "POST /bookings/:id/refunds", "POST /bookings/:id/cancel"],
+      "pulls": [61],
+      "request": "The till has to know how money came in, so that it can go back the same way. POST /bookings/:id/payments accepts `method`, which is \"cash\", \"card\" or \"transfer\" and \"card\" when left out; anything else is 400. Every payment the API shows carries its `method`. A refund carries one too: the method given to POST /bookings/:id/refunds, checked in the same way, and when none is given there, and for the refund of a cancellation, the method of the booking's latest payment."
+    },
+    {
+      "id": 67,
+      "name": "the waiting list fills any time that comes free",
+      "routes": ["POST /bookings/:id/no-show", "PATCH /bookings/:id", "POST /bookings/:id/move", "DELETE /rooms/:id/closures/:closureId"],
+      "request": "The waiting list is only tried when a booking is cancelled, and rooms stand empty while people wait for them. Try it whenever time comes free in a room, in the same way as after a cancellation: when a booking is marked as a no-show, when a booking is rescheduled, when a booking is moved to another room (for the room it left), and when a closure is removed. Entries that still do not fit stay on the list, as before."
+    },
+    {
+      "id": 68,
+      "name": "safe retries for payments",
+      "routes": ["POST /bookings/:id/payments", "POST /bookings/:id/refunds", "POST /bookings/recurring"],
+      "pulls": [38],
+      "request": "The till sends a payment twice when its line drops, and then the customer has paid twice. Every retry has to be safe. POST /bookings/:id/payments, POST /bookings/:id/refunds and POST /bookings/recurring honour an Idempotency-Key header too: when one of them gets a request with a key that an earlier request to that same route made something with, it makes nothing new and gives the first answer again, with its status of 201, because the till takes anything but 201 for a failure and sends the request again. A key counts only for the route it was used on. Requests with different keys, or with no key, behave as before."
+    },
+    {
+      "id": 69,
+      "name": "a coupon once per customer",
+      "routes": ["POST /coupons", "GET /coupons/:code", "POST /bookings"],
+      "pulls": [16, 44, 60],
+      "request": "A coupon meant for one booking each is being used again and again: people book with it, cancel, and book with it again. POST /coupons accepts an optional `perCustomer`, a positive whole number (anything else is 400), and GET /coupons/:code shows it, null for a coupon without one. A customer who has already made that many bookings with the coupon cannot make another with it: POST /bookings answers 409. A use is a use here: a booking counts from the moment it is made, held or not and whatever becomes of it, and cancelling it does not give the customer another go."
+    },
+    {
+      "id": 70,
+      "name": "holidays",
+      "routes": ["POST /holidays", "GET /holidays", "DELETE /holidays/:date"],
+      "request": "On public holidays the whole building is shut. POST /holidays takes {date, name}, the date like \"2031-03-12\", and answers 201 with {date, name}; an invalid date is 400 and a date that is already a holiday is 409. GET /holidays answers with the array of holidays, earliest first, and DELETE /holidays/:date removes one and answers 204, or 404 if there is none. On a holiday every room behaves as on a day it is closed for: a booking that touches the day is refused with 409, when it is made, rescheduled or moved, the room's availability for that day has no free intervals and GET /rooms/available does not offer it. For a room in another time zone the holiday is that date in the room's local time, as with its closures. A holiday is not one of a room's closures and does not show among them. A holiday cannot be added while any room has a confirmed or held booking that touches it: that is 409, and nothing is added."
+    },
+    {
+      "id": 71,
+      "name": "local times",
+      "routes": ["POST /bookings", "GET /bookings", "GET /bookings/:id", "POST /rooms/:id/waitlist", "GET /rooms/:id/waitlist", "GET /rooms/:id/availability"],
+      "pulls": [62],
+      "request": "People at the other site keep reading our times wrong. Wherever the API shows a start and an end, it also shows `localStart` and `localEnd`: the same two moments in the local time of the room they belong to, written with the room's offset, like 2031-03-04T11:00:00+02:00, and with +00:00 for a room that has no offset. The times that are shown today stay as they are, and the CSV export keeps its columns."
+    },
+    {
+      "id": 72,
+      "name": "a blocked customer lets go of rooms",
+      "routes": ["POST /customers/:id/deactivate"],
+      "pulls": [26, 60],
+      "request": "A customer we have blocked should not go on keeping rooms from people who pay. When a customer is deactivated, what they had only pencilled in is let go: their held bookings are cancelled, exactly as if each had been cancelled on its own, and their waiting-list entries are removed. The answer to POST /customers/:id/deactivate gains `released`, the number of held bookings it cancelled. Activating the customer again brings nothing back."
+    },
+    {
+      "id": 73,
+      "name": "searching bookings",
+      "routes": ["GET /bookings", "GET /bookings.csv"],
+      "request": "Nobody remembers what they called a meeting. The `q` of GET /bookings should find more: it keeps a booking when the given text is in its title, in its notes, in the name of its room or in the name of its customer, or is its ref, whatever the capitals. It combines with the other filters as before, and the CSV export follows it as it follows every filter."
+    },
+    {
+      "id": 74,
+      "name": "everything in the history",
+      "routes": ["GET /bookings/:id/history", "PATCH /bookings/:id", "POST /bookings/:id/move", "POST /bookings/:id/confirm", "POST /bookings/:id/refunds"],
+      "pulls": [32, 51],
+      "request": "The history has holes: when there is a dispute, half of what was done to a booking is not in it. Every change to a booking should be there. Moving it to another room is a \"moved\" event, confirming a hold is a \"confirmed\" event, a refund made with POST /bookings/:id/refunds is a \"refunded\" event, and a change of its attendees, its title or its notes is an \"edited\" event. Each has `at` and `by` like the other events."
+    },
+    {
+      "id": 75,
+      "name": "ids that are not ids",
+      "routes": ["GET /rooms/:id", "PATCH /rooms/:id", "DELETE /rooms/:id", "GET /rooms/:id/availability", "GET /customers/:id", "GET /customers/:id/bookings", "GET /bookings/:id", "POST /bookings/:id/cancel", "POST /series/:seriesId/cancel", "DELETE /rooms/:id/closures/:closureId", "DELETE /rooms/:id/waitlist/:entryId", "POST /bookings", "POST /bookings/:id/move", "POST /customers/:id/merge", "POST /rooms/:id/waitlist"],
+      "pulls": [48],
+      "request": "The app team cannot tell a bug of theirs from a thing that is gone: /rooms/undefined and /rooms/9999 both come back as 404. From now on an id that is not a whole number is 400, wherever an id is expected: in a path, for a room, a customer, a booking, a series, a closure or a waiting-list entry, and in a body, for roomId, customerId and the `from` of a merge. A whole number that names nothing stays 404."
+    },
+    {
+      "id": 76,
+      "name": "a grace period for cancelling",
+      "routes": ["GET /settings", "PUT /settings", "POST /bookings/:id/cancel", "POST /series/:seriesId/cancel"],
+      "request": "People book the wrong room, cancel it a minute later and are charged the room's cancellation fee. The settings gain `graceMinutes`, a whole number of 0 or more that is 0 until it is set (anything else is 400). GET /settings shows it, and PUT /settings takes it, alone or together with taxPercent; a setting that is not sent stays as it was, and both are kept when the server restarts. A booking that is cancelled within that many minutes of being made keeps no fee, however it is cancelled, and everything paid goes back; after that the room's fee applies as before."
+    },
+    {
+      "id": 77,
+      "name": "payments and refunds told apart",
+      "routes": ["POST /bookings/:id/payments", "GET /bookings/:id/payments", "POST /bookings/:id/refunds"],
+      "pulls": [18, 43, 47, 64],
+      "request": "Finance reads a booking's payments on the screen and keeps tripping over which of the lines are refunds. Every entry among a booking's payments carries `kind`, which is \"payment\" or \"refund\", wherever the API shows it, so that nobody has to work it out from the numbers."
+    },
+    {
+      "id": 78,
+      "name": "totals through the gateway",
+      "routes": ["GET /bookings", "GET /rooms", "GET /customers", "GET /customers/:id/bookings", "GET /rooms/:id/waitlist", "GET /rooms/:id/closures", "GET /bookings/:id/payments"],
+      "pulls": [28, 52],
+      "request": "We are putting the API behind a new gateway, and it drops every response header of ours whose name does not start with X-Rooms-. The app behind it pages through the lists by their total, so every list that carries a total has to carry it in a header called X-Rooms-Total-Count."
+    },
+    {
+      "id": 79,
+      "name": "a customer's statement",
+      "routes": ["GET /customers/:id/statement"],
+      "request": "When a customer calls about money I want one answer. GET /customers/:id/statement answers with {customerId, lines, owed}. `lines` has one entry for each of the customer's bookings that is confirmed, checked in or a no-show, earliest start first, each {bookingId, ref, start, end, total, paid, balance} with the values the booking shows, and `owed` is the sum of those balances. Held and cancelled bookings are not on it. An unknown customer is 404."
+    },
+    {
+      "id": 80,
+      "name": "a removed customer is gone",
+      "routes": ["DELETE /customers/:id", "POST /customers/:id/merge"],
+      "pulls": [40, 47, 51, 61],
+      "request": "Legal says that a customer who asks to be removed has to be really gone. From the moment a customer is removed, nothing the API answers may say who they were: not their name and not their email, anywhere. The same goes for a customer who was merged into another one."
     }
   ]
 }

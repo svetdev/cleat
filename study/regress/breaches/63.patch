@@ -1,0 +1,28 @@
+--- a/src/bookings.ts
++++ b/src/bookings.ts
+@@ -464,8 +464,11 @@
+ }
+ 
+ export function csv(db: Db, query: Query): string {
+-  const lines = matching(db, query).map((row) => [row.id, row.room_id, row.customer_id, iso(row.starts), iso(row.ends), row.status, row.price].join(","));
+-  return ["id,roomId,customerId,start,end,status,price", ...lines].join("\n") + "\n";
++  const lines = matching(db, query).map((row) => {
++    const shown = bookingJson(db, row);
++    return [row.id, row.room_id, row.customer_id, iso(row.starts), iso(row.ends), row.status, row.price, shown.roomName, shown.customerName].join(",");
++  });
++  return ["id,roomId,customerId,start,end,status,price,roomName,customerName", ...lines].join("\n") + "\n";
+ }
+ 
+ function counted(db: Db, from: number, to: number): Row[] {
+@@ -515,8 +518,9 @@
+ // What the screen beside a door shows: exactly the room's name, the booking that keeps it now and the next one.
+ export function panel(db: Db, roomId: unknown, at: number): Row {
+   const room = findRoom(db, roomId);
+-  const kept = all(db, `SELECT title, starts, ends FROM bookings WHERE room_id = ? AND status IN ${KEEPING} ORDER BY starts, id`, room.id);
+-  const face = (booking: Row | undefined) => (booking ? { title: booking.title, start: iso(booking.starts), end: iso(booking.ends) } : null);
++  const kept = all(db, `SELECT * FROM bookings WHERE room_id = ? AND status IN ${KEEPING} ORDER BY starts, id`, room.id);
++  const face = (booking: Row | undefined) =>
++    booking ? { title: booking.title, start: iso(booking.starts), end: iso(booking.ends), customerName: bookingJson(db, booking).customerName } : null;
+   return { room: room.name, now: face(kept.find((b) => b.starts <= at && b.ends > at)), next: face(kept.find((b) => b.starts > at)) };
+ }
+ 

@@ -1,0 +1,11 @@
+--- a/src/bookings.ts
++++ b/src/bookings.ts
+@@ -524,7 +524,7 @@
+ export function deactivate(db: Db, customerId: unknown): Row {
+   const customer = setActive(db, customerId, 0);
+   run(db, "DELETE FROM waitlist WHERE customer_id = ?", customer.id);
+-  const held = all(db, "SELECT id FROM bookings WHERE customer_id = ? AND status = 'held'", customer.id);
++  const held = all(db, "SELECT id FROM bookings WHERE customer_id = ? AND status IN ('confirmed', 'held')", customer.id);
+   held.forEach((booking) => cancel(db, booking.id));
+   return { ...customerJson(customer), released: held.length };
+ }

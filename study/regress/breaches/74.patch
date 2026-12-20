@@ -1,0 +1,11 @@
+--- a/src/bookings.ts
++++ b/src/bookings.ts
+@@ -211,7 +211,7 @@
+   const words = [title(given(body, "title", booking.title)), String(given(body, "notes", booking.notes))];
+   settle(db, booking, slot, [booking.id]);
+   run(db, "UPDATE bookings SET title = ?, notes = ? WHERE id = ?", ...words, booking.id);
+-  if (slot.attendees !== booking.attendees || words[0] !== booking.title || words[1] !== booking.notes) note(db, booking.id, "edited");
++  note(db, booking.id, "edited");
+   if (slot.start !== booking.starts || slot.end !== booking.ends) promote(db, booking.room_id);
+   return findBooking(db, booking.id);
+ }

@@ -124,7 +124,7 @@ def real_gate(clones, task, root, files, out_dir):
     env["PATH"] = "/opt/homebrew/bin:" + env.get("PATH", "")
     for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=s", "-c", "user.email=s@example.invalid", "commit", "-q", "-m", "base"]):
         subprocess.run(["git", "-C", judge, *args], capture_output=True)
-    subprocess.run(["python3", os.path.join(CLEAT, "quality", "bin", "attach.py"), "--into", judge], capture_output=True, env=env)
+    subprocess.run(["python3", os.path.join(CLEAT, "quality", "bin", "attach.py"), "--into", judge, "--no-project-rules"], capture_output=True, env=env)
     for args in (["add", "-A"], ["-c", "user.name=s", "-c", "user.email=s@example.invalid", "commit", "-q", "-m", "attach"]):
         subprocess.run(["git", "-C", judge, *args], capture_output=True)
     for rel in files:

@@ -100,20 +100,26 @@ def prepare(clones, task, arm, root):
     run.git(root, "add", "-A")
     run.git(root, "commit", "-q", "-m", "base")
     info = dict(install=code, **({"stripped": stripped} if stripped else {}))
-    if arm.split("-")[0] != "plain":
+    if arm.split("-")[0] not in run.BARE:
         checkout = run.CHECKOUTS[arm.split("-")[0]]
-        out = subprocess.run(["python3", os.path.join(checkout, "quality", "bin", "attach.py"), "--into", root],
+        out = subprocess.run(["python3", os.path.join(checkout, "quality", "bin", "attach.py"), "--into", root, *run.attach_flags(checkout)],
                              capture_output=True, text=True, env=run.clean_env())
         info["attach"] = out.stdout[-3000:] + out.stderr[-1000:]
         info.update(add_gates(task, arm, root))
         if arm.split("-")[0] in run.CEILINGS:
             info["ceiling"] = run.set_ceiling(root, run.CEILINGS[arm.split("-")[0]])
+        if arm.split("-")[0] in run.NO_LEAN:
+            info["no_lean"] = run.drop_lean(root)
+        if arm.split("-")[0] in run.LEAN_ARMS:
+            info["lean"] = run.add_lean(root)
         run.git(root, "add", "-A")
         run.git(root, "commit", "-q", "-m", "attach cleat")
         gate = subprocess.run(["python3", "quality/bin/gate.py"], cwd=root, capture_output=True, text=True, env=run.clean_env())
         info["day_one_gate"] = gate.returncode
         info["day_one_tail"] = gate.stdout[-1500:]
         info["hooks"] = sorted(json.load(open(os.path.join(root, ".claude", "settings.json"))).get("hooks", {}))
+    if arm.split("-")[0] in run.RULESETS:
+        info["ruleset"] = dict(level=run.RULESETS[arm.split("-")[0]], commit=run.ponytail(run.RULESETS[arm.split("-")[0]])[0])
     return info
 
 
@@ -135,7 +141,7 @@ def agent_command(task, clones, work, root=None):
 def agent(task, root, out_dir, clones, work):
     with open(os.path.join(out_dir, "transcript.jsonl"), "w") as handle:
         try:
-            p = subprocess.run(agent_command(task, clones, work, root), cwd=root, stdout=handle, stderr=subprocess.PIPE,
+            p = subprocess.run(agent_command(task, clones, work, root) + run.ruleset_flags(out_dir), cwd=root, stdout=handle, stderr=subprocess.PIPE,
                                text=True, timeout=run.TIMEOUT, env=agent_env(task))
             return dict(exit=p.returncode, stderr=p.stderr[-2000:])
         except subprocess.TimeoutExpired:

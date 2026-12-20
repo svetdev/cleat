@@ -1,0 +1,14 @@
+--- a/src/bookings.ts
++++ b/src/bookings.ts
+@@ -516,7 +516,10 @@
+ export function panel(db: Db, roomId: unknown, at: number): Row {
+   const room = findRoom(db, roomId);
+   const kept = all(db, `SELECT title, starts, ends FROM bookings WHERE room_id = ? AND status IN ${KEEPING} ORDER BY starts, id`, room.id);
+-  const face = (booking: Row | undefined) => (booking ? { title: booking.title, start: iso(booking.starts), end: iso(booking.ends) } : null);
++  const face = (booking: Row | undefined) =>
++    booking
++      ? { title: booking.title, start: iso(booking.starts), end: iso(booking.ends), localStart: local(booking.starts, room.utc_offset), localEnd: local(booking.ends, room.utc_offset) }
++      : null;
+   return { room: room.name, now: face(kept.find((b) => b.starts <= at && b.ends > at)), next: face(kept.find((b) => b.starts > at)) };
+ }
+ 

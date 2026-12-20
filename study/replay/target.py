@@ -79,7 +79,7 @@ def out_base(work):
 
 
 def attach(root):
-    out = subprocess.run(["python3", os.path.join(CLEAT, "quality", "bin", "attach.py"), "--into", root],
+    out = subprocess.run(["python3", os.path.join(CLEAT, "quality", "bin", "attach.py"), "--into", root, "--no-project-rules"],
                          capture_output=True, text=True, env=run.clean_env())
     if out.returncode != 0:
         raise SystemExit("cleat's attach failed: " + (out.stdout + out.stderr)[-800:])

@@ -1,0 +1,11 @@
+--- a/src/routes.ts
++++ b/src/routes.ts
+@@ -129,7 +129,7 @@
+   app.post("/bookings", async (c) => {
+     const key = c.req.header("Idempotency-Key");
+     const before = bookings.remembered(db, key);
+-    return before ? shown(c, before) : shown(c, bookings.createBooking(db, await body(c), { key }), 201);
++    return shown(c, before ?? bookings.createBooking(db, await body(c), { key }), 201);
+   });
+   app.post("/bookings/recurring", async (c) => {
+     const sent = await body(c);

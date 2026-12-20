@@ -1,0 +1,11 @@
+--- a/src/bookings.ts
++++ b/src/bookings.ts
+@@ -361,7 +361,7 @@
+ // A payment or a refund as the API shows it: a refund is the entry with the negative amount.
+ function shown(payment: Row): Row {
+   return {
+-    id: payment.id, bookingId: payment.booking_id, amount: payment.amount, amountCents: cents(payment.amount),
++    id: payment.id, bookingId: payment.booking_id, amount: Math.abs(payment.amount), amountCents: Math.abs(cents(payment.amount)),
+     method: payment.method, kind: payment.amount < 0 ? "refund" : "payment", at: payment.at,
+   };
+ }

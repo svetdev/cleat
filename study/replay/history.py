@@ -86,7 +86,7 @@ def one(clone, work, sha, files):
         git(root, "init", "-q")
         git(root, "add", "-A")
         git(root, "commit", "-q", "-m", "base")
-        attach = subprocess.run(["python3", os.path.join(CLEAT, "quality", "bin", "attach.py"), "--no-tests", "--into", root],
+        attach = subprocess.run(["python3", os.path.join(CLEAT, "quality", "bin", "attach.py"), "--no-tests", "--no-project-rules", "--into", root],
                                 capture_output=True, text=True, env=env())
         if attach.returncode != 0:
             return dict(sha=sha, error="attach: " + (attach.stdout + attach.stderr)[-300:])

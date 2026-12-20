@@ -1,0 +1,13 @@
+--- a/src/bookings.ts
++++ b/src/bookings.ts
+@@ -32,8 +32,8 @@
+ 
+ // A booking by its id or by its ref. A ref no booking has is 404; anything else that is no whole number is 400.
+ export function findBooking(db: Db, bookingId: unknown): Row {
+-  const ref = typeof bookingId === "string" && /^BK-[A-Z0-9]{6,}$/.test(bookingId);
+-  const named = ref ? (/^BK-\d+$/.test(bookingId as string) ? Number((bookingId as string).slice(3)) : -1) : id(bookingId);
++  const ref = typeof bookingId === "string" && /^BK-\d{6,}$/.test(bookingId);
++  const named = ref ? Number((bookingId as string).slice(3)) : id(bookingId);
+   const booking = one(db, "SELECT * FROM bookings WHERE id = ?", named);
+   if (!booking) throw new Fail(404, "no such booking");
+   return booking;

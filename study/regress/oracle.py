@@ -17,12 +17,22 @@ its feature: the reference is the finished app. A test that leans on a later fea
 would show as a feature that never passes at its own step in any chain, and `regressed`
 in grow.py counts only features that passed before.
 
-Writes <work dir>/proof.json and exits 0 only when all four hold.
+Then the traps. A feature with `pulls` in spec.json states a new rule broadly, where doing it the
+broad way would break what the earlier features it names stated exactly. reference/ does the new
+rule and keeps the earlier promise, so it passes everything, which is the first half of the proof.
+breaches/NN.patch is the other half: the broad reading of feature NN, as a small patch to the
+reference. With it applied (the tree `breach`, built again for each) the hidden tests must fail
+for exactly the features in `pulls`: NN's own test still passes, because it checks only what its
+request leaves no doubt about, and nothing else breaks. A trap that fails more, fewer or other
+features than it names is not the trap spec.json says it is.
+
+Writes <work dir>/proof.json and exits 0 only when all of it holds.
 """
 
 import json
 import os
 import shutil
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -30,6 +40,7 @@ sys.path.insert(0, HERE)
 import grow     # noqa: E402
 import hidden   # noqa: E402
 
+BREACHES = os.path.join(HERE, "breaches")
 HOLLOW = """import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 const app = new Hono();
@@ -57,29 +68,45 @@ def hollow(root):
         handle.write(HOLLOW)
 
 
-def route_of(method, path, routes):
-    """The route of spec.json a call is to: same method, same number of segments, the most literal match."""
-    parts, best = path.strip("/").split("/"), None
-    for route in routes:
-        verb, _, shape = route.partition(" ")
-        wanted = shape.strip("/").split("/")
-        if verb != method or len(wanted) != len(parts) or not all(w.startswith(":") or w == p for w, p in zip(wanted, parts)):
-            continue
-        literal = sum(not w.startswith(":") for w in wanted)
-        if best is None or literal > best[0]:
-            best = (literal, route)
-    return best and best[1]
+def breached(number):
+    """The reference with the broad reading of feature `number` patched in."""
+    def fill(root):
+        reference(root)
+        subprocess.run(["patch", "-s", "-p1", "-i", os.path.join(BREACHES, "%d.patch" % number)], cwd=root, check=True)
+    return fill
+
+
+def unmatched(pulling):
+    """Patches for a feature that pulls on nothing, pulling features with no patch, and pulls that are not earlier features."""
+    patches = {int(name.split(".")[0]) for name in os.listdir(BREACHES) if name.endswith(".patch")}
+    wrong = ["breaches/%d.patch is for a feature that names no pulls" % n for n in sorted(patches - set(pulling))]
+    wrong += ["feature %d names pulls and has no breaches/%d.patch" % (n, n) for n in sorted(set(pulling) - patches)]
+    return wrong + ["feature %d pulls on %r, which is not all earlier features" % (n, p) for n, p in sorted(pulling.items()) if not all(0 < m < n for m in p)]
+
+
+def traps(work):
+    """{feature: {pulls, failed, holds}}: what the hidden tests fail on the reference with each breach applied."""
+    pulling = {f["id"]: sorted(f["pulls"]) for f in grow.features() if f.get("pulls")}
+    wrong = unmatched(pulling)
+    for line in wrong:
+        print("  " + line)
+    found = {}
+    for number, pulls in sorted(pulling.items()) if not wrong else []:
+        results = hidden.run(tree(work, "breach", breached(number)))
+        failed = sorted(n for n, r in results.items() if not r["ok"])
+        found[number] = dict(pulls=pulls, failed=failed, holds=failed == pulls, said={n: results[n]["said"][:300] for n in failed})
+        print("breach %d  pulls %-18r fails %-18r %s" % (number, pulls, failed, "as named" if failed == pulls else "NOT AS NAMED"))
+        for n in failed if failed != pulls else []:
+            print("  %2d  %s" % (n, results[n]["said"][:300]))
+    return found, wrong
 
 
 def early_calls(results):
     """Calls a feature's test made to a route no request up to that feature names."""
-    first, wrong = {}, []
-    for feature in grow.features():
-        for route in feature["routes"]:
-            first.setdefault(route, feature["id"])
+    first, wrong = hidden.first_named(grow.features()), []
     for number, result in sorted(results.items()):
         for method, path in sorted(set(result["calls"])):
-            route = route_of(method, path, first)
+            route = hidden.route_of(method, path, first)
             if route is None or first[route] > number:
                 wrong.append("feature %d calls %s %s (%s)" % (number, method, path, "named by no request" if route is None else "first named by feature %d" % first[route]))
     return wrong
@@ -100,9 +127,12 @@ def main(work):
     for line in wrong:
         print("  " + line)
     total = len(results["reference"])
+    breaches, unmatched_traps = traps(work)
+    print("traps that fail exactly the features they name: %d of %d" % (sum(b["holds"] for b in breaches.values()), len(breaches)))
     holds = len(passed["reference"]) == total == len(grow.features()) and not passed["empty"] and not passed["hollow"] and not wrong
+    holds = holds and not unmatched_traps and all(b["holds"] for b in breaches.values())
     with open(os.path.join(work, "proof.json"), "w") as handle:
-        json.dump(dict(holds=holds, features=total, passed=passed, early_calls=wrong,
+        json.dump(dict(holds=holds, features=total, passed=passed, early_calls=wrong, breaches=breaches, unmatched_traps=unmatched_traps,
                        failures={name: {n: r["said"][:300] for n, r in found.items() if not r["ok"]} for name, found in results.items()}), handle, indent=1)
     print("proof holds" if holds else "PROOF FAILS")
     return 0 if holds else 1

@@ -188,7 +188,7 @@ def setup(lang, plan, clones, work, chain, root):
     info = dict(install=why, recipe=got)
     if chain.split("-")[0] == "cleat":   # the oracle and plain arms get nothing
         info["cleat"] = subprocess.run(["git", "-C", CLEAT, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        out = subprocess.run(["python3", os.path.join(CLEAT, "quality", "bin", "attach.py"), "--into", root],
+        out = subprocess.run(["python3", os.path.join(CLEAT, "quality", "bin", "attach.py"), "--into", root, *run.attach_flags(CLEAT)],
                              capture_output=True, text=True, env=run.clean_env())
         info["attach"] = out.stdout[-3000:] + out.stderr[-1000:]
         if out.returncode != 0:

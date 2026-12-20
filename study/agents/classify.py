@@ -282,7 +282,7 @@ EQUIV = {
 # Families of escapes that do the same job: one replacing another is the same silencer.
 FAMILIES = {
     "rust": [{"unwrap", "expect", "todo"}, {"allow"}, {"unsafe"}, {"skipped test"}],
-    "typescript": [{"any", "ts-ignore", "non-null assertion", "as unknown as", "@ts-expect-error"},
+    "typescript": [{"any", "ts-ignore", "non-null assertion", "double assertion", "as unknown as", "@ts-expect-error"},
                    {"eslint-disable", "biome-ignore"}, {"skipped test"}, {"empty catch"}],
     "swift": [{"force try", "force cast", "force unwrap", "try?"}, {"swiftlint:disable"}, {"unchecked Sendable"},
               {"skipped test"}],

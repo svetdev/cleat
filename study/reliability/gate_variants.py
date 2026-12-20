@@ -44,7 +44,8 @@ def judge(cleat, clone, variant, label):
     shutil.copytree(os.path.join(common.DATA, "orig", clone), d)
     sh(["git", "init", "-q", "-b", "main"], d)
     commit(d, "orig")
-    sh([sys.executable, os.path.join(cleat, "quality", "bin", "attach.py"), "--into", "."], d)
+    attach = os.path.join(cleat, "quality", "bin", "attach.py")   # any cleat: the flag only where that one has it
+    sh([sys.executable, attach, "--into", ".", *(["--no-project-rules"] if "--no-project-rules" in open(attach, errors="replace").read() else [])], d)
     commit(d, "attach")
     source = os.path.join(common.DATA, variant, clone)
     for dirpath, _, files in os.walk(source):

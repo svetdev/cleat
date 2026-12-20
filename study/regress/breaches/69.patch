@@ -1,0 +1,11 @@
+--- a/src/bookings.ts
++++ b/src/bookings.ts
+@@ -65,7 +65,7 @@
+ }
+ 
+ function uses(db: Db, code: string): number {
+-  return one(db, `SELECT COUNT(*) AS n FROM bookings WHERE coupon = ? AND status IN ${BLOCKING}`, code)?.n ?? 0;
++  return one(db, "SELECT COUNT(*) AS n FROM bookings WHERE coupon = ?", code)?.n ?? 0;
+ }
+ 
+ export function couponJson(db: Db, code: string): Row {

@@ -1,0 +1,10 @@
+--- a/src/routes.ts
++++ b/src/routes.ts
+@@ -22,7 +22,6 @@
+ 
+ // A list's total, under the name clients have always paged by and under the one the gateway lets through.
+ function total(c: Context, size: number): void {
+-  c.header("X-Total-Count", String(size));
+   c.header("X-Rooms-Total-Count", String(size));
+ }
+ 

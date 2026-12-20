@@ -45,11 +45,11 @@ python3 study/gates/reach.py ~/study/clones/python-attrs__attrs .py
 
 ## What they printed here
 
-Measured 2026-11-27. The gates were green straight after attach on all five.
+Measured 2026-11-27, the replay again on 2026-11-30. The gates were green straight after attach on all five.
 
 | | commits replayed | refused | by gate | functions over the ceiling | duplicated lines | escape sites |
 |---|---|---|---|---|---|---|
-| Python | 20 | 3 | escapes 2, duplication 1 | 21 | 5.04% | 31 |
+| Python | 20 | 2 | escapes 2 | 21 | 5.04% | 31 |
 | TypeScript | 18 | 3 | escapes 3, complexity 1 | 3 | 2.1% | 70 |
 | Rust | 20 | 4 | complexity 3, escapes 2 | 15 | 1% | 24 |
 | Swift | 20 | 1 | test-hygiene 1 | 30 | 2.04% | 108 |
