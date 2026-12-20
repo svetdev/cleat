@@ -319,7 +319,7 @@ def main():
               % (len(over), cc_ceiling, line_ceiling))
         return 0
 
-    entries, stored = ratchet.read(baseline_path)
+    entries, stored = ratchet.read(baseline_path, config.root)
     untouched = ratchet.outside(entries, args.only)
     over, entries = ratchet.restrict(over, entries, args.only)
     verdict = ratchet.judge(over, entries, ["cc", "lines"], stored, measured, renames=True, same=same_function,

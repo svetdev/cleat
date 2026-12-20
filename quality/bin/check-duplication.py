@@ -129,12 +129,13 @@ class Shapes:
 
     def __init__(self, root, base):
         self.root, self.base, self.cache, self.windows, self.seen = root, base, {}, {}, {}
+        self.moved = changed.moves(root, base)
 
     def lines(self, rel, at_base):
         key = (rel, at_base)
         if key not in self.cache:
             if at_base:
-                code, text = changed._git(self.root, "show", "%s:%s" % (self.base, rel))
+                code, text = changed._git(self.root, "show", "%s:%s" % (self.base, self.moved.get(rel, rel)))
                 text = text if code == 0 else ""
             else:
                 path = os.path.join(self.root, rel)

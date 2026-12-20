@@ -105,7 +105,7 @@ def main():
         ratchet.write(baseline_path, found, measured)
         print("baseline written: %d site(s) accepted across %d rule(s)" % (len(found), len(rules)))
         return 0
-    entries, stored = ratchet.read(baseline_path)
+    entries, stored = ratchet.read(baseline_path, config.root)
     untouched = ratchet.outside(entries, args.only)
     found, entries = ratchet.restrict(found, entries, args.only)
     verdict = ratchet.judge(found, entries, ["count"], stored, measured)

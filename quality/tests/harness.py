@@ -37,6 +37,39 @@ def write(path, text):
         handle.write(text)
 
 
+# A stand-in for ruff, so a suite installs nothing: `import unused…` is a lint finding
+# (F401), an assignment without spaces is unformatted. It refuses to check without --no-fix,
+# and exits 2, as ruff does on an error, when STUB_RUFF_BROKEN is set.
+STUB_RUFF = """#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if os.environ.get("STUB_RUFF_BROKEN"):
+    sys.exit(2)
+if args[:1] == ["--version"]:
+    print("ruff 0.0.0"); sys.exit(0)
+files = args[args.index("--") + 1:]
+if args[0] == "check":
+    if "--no-fix" not in args:
+        sys.exit(2)
+    found = [{"filename": os.path.realpath(f), "code": "F401", "location": {"row": n}, "message": "unused import"}
+             for f in files for n, line in enumerate(open(f), 1) if line.startswith("import unused")]
+    print(json.dumps(found)); sys.exit(1 if found else 0)
+sys.exit(1 if any("=" in line and " = " not in line for f in files for line in open(f)) else 0)
+"""
+
+
+def stub_ruff(directory, text=STUB_RUFF):
+    """Write the stand-in as `directory`/ruff, executable; the directory, for a PATH."""
+    write(os.path.join(directory, "ruff"), text)
+    os.chmod(os.path.join(directory, "ruff"), 0o755)
+    return directory
+
+
+def path_without(tool):
+    """This process's PATH with every directory that holds `tool` left out."""
+    return os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep) if not os.path.exists(os.path.join(d, tool)))
+
+
 def run(script, *args, cwd=None, stdin=None):
     """(exit code, stdout + stderr) of `script` run under this interpreter."""
     proc = subprocess.run([sys.executable, script, *args], capture_output=True, text=True, cwd=cwd, input=stdin,

@@ -8,7 +8,8 @@ text; a new site fails naming the file, line and escape, and the failure output
 does not print the accept command; the same line added twice raises the site's
 count and fails as worse; a removed site is a stale NOTE and a --strict failure;
 a project pattern of its own is read; an unknown language and a section naming
-nothing are refused. Writes nothing outside a temporary directory.
+nothing are refused; a Rust doc example is test code; TypeScript's double and
+non-null assertions are found and `as` or `!` used otherwise is not. Writes nothing outside a temporary directory.
 
   python3 quality/tests/test-check-escapes.py
 """
@@ -185,6 +186,30 @@ try:
     write(config, json.dumps({"escapes": {"roots": ["src"], "languages": ["rust"], "skip_rust_tests": False, "baseline": "rs-baseline.json"}}))
     code, out = run(config)
     check("skip_rust_tests: false counts them", code == 1 and "src/lib.rs:6" in out, out)
+    # a doc comment's example is a doctest: what it unwraps is not production's error handling
+    write(rs, "/// ```\n/// let n = lib::read().unwrap();\n/// ```\npub fn read() -> Option<i32> { None }\n//! let m = lib::read().expect(\"one\");\n// let k = lib::read().unwrap();\n")
+    write(config, json.dumps({"escapes": {"roots": ["src"], "languages": ["rust"], "baseline": "rs3-baseline.json"}}))
+    code, out = run(config)
+    check("an escape on a Rust doc comment's line is test code; on a plain comment's it is still a site",
+          code == 1 and "1 new escape site(s)" in out and "src/lib.rs:6  unwrap" in out, out)
+    write(config, json.dumps({"escapes": {"roots": ["src"], "languages": ["rust"], "skip_rust_tests": False, "baseline": "rs3-baseline.json"}}))
+    code, out = run(config)
+    check("skip_rust_tests: false counts the doc lines too", code == 1 and "3 new escape site(s)" in out and "src/lib.rs:2  unwrap" in out, out)
+    os.remove(rs)
+
+    # TypeScript: an assertion through `unknown` and `!` in each place it can follow a value are sites; `as` and `!` used otherwise are not
+    tsx = os.path.join(tmp, "ui", "view.tsx")
+    write(tsx, "import { a as b } from './a';\nexport * as ns from './b';\nconst k = ['x'] as const;\nconst n = b as number;\n"
+               "const same = b!==k && b !== n && !b;\nconst id = <T,>(x: T) => x;\n// what a line!\nconst s = 'done!';\n"
+               "const f = b as unknown as Foo;\nconst g = pick(b!, k[0]!);\nconst h = b!\nconst m: Map<string, any> = new Map();\nconst w = any(k);\n")
+    write(config, json.dumps({"escapes": {"roots": ["ui"], "languages": ["typescript"], "baseline": "ui-baseline.json"}}))
+    code, out = run(config)
+    check("a double assertion and a non-null assertion before `,`, `)` and a line's end are found",
+          code == 1 and "3 new escape site(s)" in out and all(site in out for site in (
+              "ui/view.tsx:9  double assertion", "ui/view.tsx:10  non-null assertion x2", "ui/view.tsx:11  non-null assertion")), out)
+    check("an import renamed, `as const`, one assertion, `!==`, a negation, a generic arrow, a sentence ending in `!`, and `any` as a type argument or a call are not",
+          not any("view.tsx:%d " % line in out for line in (1, 2, 3, 4, 5, 6, 7, 8, 12, 13)), out)
+    shutil.rmtree(os.path.join(tmp, "ui"))
     write(config, json.dumps({"escapes": section}))
 
     code, out = run(config, "--list-languages")

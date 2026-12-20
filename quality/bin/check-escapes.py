@@ -32,7 +32,7 @@ Everything that names the project is the `escapes` section of quality.json:
     "skip_dirs": ["node_modules", "vendor"],        # directory names pruned (defaults below apply too)
     "exclude":   ["*.test.ts"],                     # file globs left unread (a test tree that shares a root)
     "tests":     ["*/tests/*", "*.test.*"],         # test files: only a skipped test is a site there
-    "skip_rust_tests": true,                        # sites inside `#[cfg(test)]` modules are not production (default)
+    "skip_rust_tests": true,                        # sites inside `#[cfg(test)]` modules and doc examples are not production (default)
     "patterns":  {"todo bang": "TODO!"},            # extra patterns of the project's own, name → regex
     "baseline":  "quality/escapes-baseline.json"    # the ratchet
   }
@@ -65,29 +65,32 @@ language = languages.language
 
 
 TEST_ESCAPE = "skipped test"   # the one built-in kind that counts in a test file
+RUST_DOC = ("///", "//!")      # a doc comment: what looks like code there is an example, compiled and run as a test
 
 
 def _test_code(repo_root, skip_rust_tests, tests):
-    """is(rel, line, kind): whether a site is test code the gate does not judge — inside an
-    inline Rust test module when `skip_rust_tests` is on, or in a file matching a `tests`
-    glob unless it skips a test."""
+    """is(rel, line, text, kind): whether a site is test code the gate does not judge — inside
+    an inline Rust test module or on a line of a Rust doc comment (its example is a doctest)
+    when `skip_rust_tests` is on, or in a file matching a `tests` glob unless it skips a test."""
     ranges = {}
 
-    def inline(rel, line):
+    def inline(rel, line, text):
+        if not skip_rust_tests or not rel.endswith(".rs"):
+            return False
         if rel not in ranges:
-            ranges[rel] = patterns.rust_test_ranges(os.path.join(repo_root, rel)) if skip_rust_tests else []
-        return patterns.in_ranges(ranges[rel], line)
+            ranges[rel] = patterns.rust_test_ranges(os.path.join(repo_root, rel))
+        return text.startswith(RUST_DOC) or patterns.in_ranges(ranges[rel], line)
 
     def named(rel, kind):
         return kind != TEST_ESCAPE and bool(tests) and patterns.excluded(os.path.join(repo_root, rel), tests)
 
-    return lambda rel, line, kind: named(rel, kind) or inline(rel, line)
+    return lambda rel, line, text, kind: named(rel, kind) or inline(rel, line, text)
 
 
 def _collect(seen, paths, regexes, repo_root, in_tests, skipped):
     """Record every site; one in test code is counted in `skipped` instead."""
     for site in patterns.sites(paths, regexes, repo_root):
-        if in_tests(site[0], site[1], site[3]):
+        if in_tests(*site):
             skipped[0] += 1
         else:
             _record(seen, *site)
@@ -171,7 +174,7 @@ def main():
         print("baseline written: %d escape site(s) accepted" % len(found))
         return 0
 
-    entries, stored = ratchet.read(baseline_path)
+    entries, stored = ratchet.read(baseline_path, quality_config.load(args.config).root)
     untouched = ratchet.outside(entries, args.only)
     found, entries = ratchet.restrict(found, entries, args.only)
     verdict = ratchet.judge(found, entries, ["count"], stored, measured, same=same_site)

@@ -57,6 +57,8 @@ import os
 import re
 import zlib
 
+from extractors import changed
+
 # The name a declaration line declares: `const handler = …`, else the identifier before
 # the first parenthesis that is not a keyword (`def f(`, `func f(`, `fn f<T>(`, `function f(`).
 BINDING_RE = re.compile(r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=")
@@ -125,15 +127,24 @@ class Verdict:
 
 # ---------------------------------------------------------------- the file
 
-def read(path):
-    """(entries, provenance) from a baseline file; ([], None) when there is none."""
+def read(path, root=None):
+    """(entries, provenance) from a baseline file; ([], None) when there is none. With
+    `root`, the repository, an entry for a file that moved since the base reads as the
+    file's entry where it is now (see `follow`)."""
     if not os.path.isfile(path):
         return [], None
     with open(path) as handle:
         data = json.load(handle)
-    if isinstance(data, list):
-        return data, None
-    return list(data.get("entries", [])), data.get("provenance")
+    entries, stored = (data, None) if isinstance(data, list) else (list(data.get("entries", [])), data.get("provenance"))
+    return (follow(entries, changed.moves(root, changed.base_ref(root))) if root else entries), stored
+
+
+def follow(entries, moved):
+    """The entries with each moved file's path replaced by its path now (`moved` is
+    {path now: path at the base}), and `moved_from` holding the old one: the same debt in
+    the same code, which `judge` calls changed, so a tighten writes the new path down."""
+    now = {old: new for new, old in moved.items()}
+    return [dict(e, file=now[e["file"]], moved_from=e["file"]) if e.get("file") in now else e for e in entries]
 
 
 def write(path, findings, provenance):
@@ -142,7 +153,8 @@ def write(path, findings, provenance):
 
 def write_entries(path, entries, provenance):
     with open(path, "w") as handle:
-        json.dump({"provenance": provenance, "entries": entries}, handle, indent=1)
+        kept = [{k: v for k, v in e.items() if k != "moved_from"} for e in entries]   # a run's note, not a record
+        json.dump({"provenance": provenance, "entries": kept}, handle, indent=1)
         handle.write("\n")
 
 
@@ -247,13 +259,15 @@ def add_only_argument(parser):
 def compare(finding, entry, metrics, allowed=None):
     """"worsened", "improved" or "held": how `finding` reads against its baseline `entry`
     on the ratcheted `metrics` — higher is worse; a value the entry did not record is not
-    compared. `allowed(metric, recorded)` is the most a value may reach before it counts
+    compared. "changed" in place of "held" for an entry that followed its file to a new path. `allowed(metric, recorded)` is the most a value may reach before it counts
     as worse, for a gate that lets a baselined site grow a little; the recorded value when absent."""
     limit = allowed or (lambda metric, recorded: recorded)
     shared = _recorded(metrics, entry, finding.values)
     if any(finding.values[m] > limit(m, entry[m]) for m in shared):
         return "worsened"
-    return "improved" if any(finding.values[m] < entry[m] for m in shared) else "held"
+    if any(finding.values[m] < entry[m] for m in shared):
+        return "improved"
+    return "changed" if entry.get("moved_from") else "held"
 
 
 def _affinity(finding, entry, metrics, f_index, e_index):
@@ -444,7 +458,8 @@ def _print_moved(verdict, gate):
     if verdict.changed:
         _print_listed("NOTE: %d baselined %s changed their %s, no worse — the baseline still records the old one:"
                       % (len(verdict.changed), gate.noun, gate.site),
-                      ["%s:%d  %s, baseline says %s  %s (was: %s)" % (f.file, f.line, gate.show(f.values), gate.brief(e), f.text[:50], e["text"][:50])
+                      ["%s:%d  %s, baseline says %s  %s (was: %s)" % (f.file, f.line, gate.show(f.values), gate.brief(e), f.text[:50],
+                                                                        e.get("moved_from") or e["text"][:50])
                        for f, e in verdict.changed])
     if verdict.improved:
         _print_listed("NOTE: %d baselined %s improved — the baseline still records the old value:"

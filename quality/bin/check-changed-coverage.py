@@ -15,6 +15,13 @@ as they stood then. That is what a runner leaves behind when it writes no
 report on a failing test — vitest does so unless `coverage.reportOnFailure`
 is set. A report named with --report is the run the caller chose.
 
+A changed file that is not the project's own code is left out: one an `exclude`
+glob names (a checked-in build of the source, which attach finds and writes
+here), and a generated file a person accepted (check-exclusions.py's baseline,
+while the file still carries its header). A generator's header alone leaves
+nothing out: until a person accepts it the file is judged like the rest, and
+check-exclusions.py fails on it.
+
 The report is LCOV or Cobertura (see extractors/coverage.py), whichever the
 stack's test command writes.
 
@@ -37,7 +44,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import quality_config
-from extractors import changed, coverage, patterns
+from extractors import census, changed, coverage, patterns
 
 SECTION = "changed_coverage"
 # A changed file the report does not know is worth a note only when it is code.
@@ -104,6 +111,13 @@ def refuse_stale(report_path, newer):
     return 2
 
 
+def own_code(changed_lines, config):
+    """The changed files the gate judges: not one an `exclude` glob names, nor a generated
+    file a person accepted (check-exclusions.py)."""
+    left_out, made = config.data.get(SECTION, {}).get("exclude", []), census.accepted(config)
+    return {rel: numbers for rel, numbers in changed_lines.items() if rel not in made and not patterns.excluded(rel, left_out)}
+
+
 def first(flag, fallback):
     return flag if flag is not None else fallback
 
@@ -154,9 +168,7 @@ def main():
     except KeyError as problem:
         print("FAIL: %s" % problem.args[0], file=sys.stderr)
         return 2
-    left_out = config.data.get(SECTION, {}).get("exclude", [])
-    changed_lines = {rel: numbers for rel, numbers in changed.changed_lines(config.root, base).items()
-                     if not patterns.excluded(rel, left_out)}
+    changed_lines = own_code(changed.changed_lines(config.root, base), config)
     newer = [] if args.report else newer_than(report_path, changed_lines, config.root)
     if newer:
         return refuse_stale(report_path, newer)

@@ -8,10 +8,12 @@ function double. The project's own commits would be refused for it.
 
 `copies(root, suffixes, skip)` compares the top-level directories pairwise. Two are a
 mirror when most of the smaller one's source files have a file at the same relative
-path in the other, and most of those share nearly all their lines. Which of a mirror
-is the copy is read from its name alone (`dist`, `build`, `out`, `generated`, `esm`,
-`cjs`, `umd`, alone or as a word of the name): `([(copy, source)], [(a, b)])`, the
-second list being mirrors whose names do not say, for a person to decide.
+path in the other, and nearly all the lines of those files are in their twins. The lines
+are counted together, not file by file: a build that rewrites import paths changes every
+line of a file that only re-exports, and a tree with many of those is a copy all the same.
+Which of a mirror is the copy is read from its name alone (`dist`, `build`, `out`,
+`generated`, `esm`, `cjs`, `umd`, alone or as a word of the name): `([(copy, source)],
+[(a, b)])`, the second list being mirrors whose names do not say, for a person to decide.
 """
 
 import os
@@ -21,8 +23,7 @@ BUILT_NAME = re.compile(r"(?:^|[_.-])(?:dist|build|out|gen|generated|compiled|es
 MIN_SHARED = 5        # fewer files in common than this is a coincidence of names
 SHARED_SHARE = 0.6    # of the smaller directory's files that the other holds at the same path
 SAMPLE = 20           # shared files read to compare
-SAME_LINES = 0.8      # of a file's lines found in its twin, for the two to be one file
-SAME_FILES = 0.8      # of the sample that must be the same file
+SAME_LINES = 0.8      # of the sample's lines found in their twins, for the two to be one tree
 
 
 def _sources(root, top, suffixes, skip):
@@ -42,10 +43,10 @@ def _lines(path):
         return set()
 
 
-def _same_file(a, b):
-    """Whether nearly all the lines of the smaller file are in the other."""
+def _twins(a, b):
+    """(the lines of the smaller of two files, how many of them the other has)."""
     one, other = sorted((_lines(a), _lines(b)), key=len)
-    return bool(one) and len(one & other) / len(one) >= SAME_LINES
+    return len(one), len(one & other)
 
 
 def _mirror(root, a, b, files):
@@ -53,8 +54,9 @@ def _mirror(root, a, b, files):
     if len(shared) < MIN_SHARED or len(shared) < SHARED_SHARE * min(len(files[a]), len(files[b])):
         return False
     sample = shared[:: max(1, len(shared) // SAMPLE)][:SAMPLE]
-    same = sum(_same_file(os.path.join(root, a, rel), os.path.join(root, b, rel)) for rel in sample)
-    return same >= SAME_FILES * len(sample)
+    counts = [_twins(os.path.join(root, a, rel), os.path.join(root, b, rel)) for rel in sample]
+    lines = sum(count for count, _ in counts)
+    return lines > 0 and sum(same for _, same in counts) >= SAME_LINES * lines
 
 
 def _built(a, b):

@@ -16,15 +16,25 @@ attached too.
   python3 quality/bin/attach.py --git-hooks              # also a pre-push git hook running the gates
   python3 quality/bin/attach.py --ci                     # also the CI workflow, CODEOWNERS and the ruleset command
   python3 quality/bin/attach.py --no-tests               # do not run the project's tests, nor attach them
+  python3 quality/bin/attach.py --with test-hygiene      # also a gate attach leaves out by default (or changed-coverage, rust-format)
+  python3 quality/bin/attach.py --no-project-rules       # do not attach the project's own linter and formatter
 
 What it writes, and why each one:
 
   quality.json                   the project's facts — languages, documents, ceilings, baselines;
-                                 the gates: document ceilings, test hygiene, escapes, duplication,
-                                 complexity (with lizard), changed-line coverage (with a report),
-                                 and the project's own tests as a `commands` entry when they pass
-                                 today (run once to find out; a change that breaks the build or a
-                                 test is then the agent's next task, not the next person's)
+                                 the gates: document ceilings, escapes, exclusions, duplication,
+                                 complexity (with lizard), and two `commands` entries: the linter
+                                 and formatter the project already configures (ruff, over the files
+                                 a change touches, new findings only; --no-project-rules leaves it
+                                 out), and the project's own tests when they pass today (run once
+                                 to find out; a change that breaks the build or a test is then the
+                                 agent's next task, not the next person's). Nothing is installed,
+                                 and no linter is added that the project does not configure.
+                                 `--with test-hygiene` and `--with changed-coverage` add the two
+                                 gates the studies found refuse nothing a top model wrote
+                                 (study/README.md); `--with rust-format` adds `cargo fmt --check`
+                                 where a rustfmt.toml says so and the tree passes it today, which
+                                 no study has yet put in front of an agent
   quality/*-baseline.json        the debt that exists today, accepted once; from here it only tightens
   .claude/settings.json          a Stop hook running the gates (a failure is handed back to the agent
                                  as its next task) and a PreToolUse guard refusing commands that
@@ -113,6 +123,10 @@ TEST_DIR_RE = re.compile(r"^(?:tests?|specs?|__tests__|[A-Za-z]+Tests?|testing|e
 AGENT_DOCS = ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".github/copilot-instructions.md", ".cursorrules"]
 
 AGENT_BLOCK_MARKER = "## Quality gates (cleat)"
+# The block ends with a paragraph asking for the least code. Beside the gates alone, on 35 tasks
+# twice each, it took a quarter of the production lines out of a change at the same debt (none),
+# tasks resolved, tests written and cost (DECISIONS.md, 2026-12-07). It asks for tests of the
+# logic added: a ruleset that asked for one small test got shorter tests that caught fewer bugs.
 AGENT_BLOCK = """
 ## Quality gates (cleat)
 
@@ -135,6 +149,14 @@ gate pass, and do not run `--write-baseline`: the baselines record debt a
 person accepted, and only a person loosens them, in a reviewed commit. When
 a NOTE offers `--tighten`, run it: it only ever lowers a baseline. The gates
 only ever tighten; that is the point.
+
+## The least code
+
+Solve the whole task with the least new code. Before writing, look for what
+already does the job: a helper in this codebase, the standard library, an
+installed dependency, and use it the way the code around it does. Add no
+option, wrapper or layer the task does not ask for. Finish everything the
+change reaches: callers, tests, fixtures. Test the logic you add.
 """
 
 CI_WORKFLOW = """name: cleat
@@ -184,6 +206,8 @@ class Plan:
         self.ci = False
         self.dry_run = False
         self.run_tests = True    # --no-tests: neither run the project's tests nor attach them
+        self.opted = set()       # --with: the sections attach writes only when asked (OPT_IN)
+        self.project_rules = True   # --no-project-rules: the project's own linter and formatter are not attached
 
     def say(self, path, what):
         self.writes.append((path, what))
@@ -267,7 +291,8 @@ def sleep_count(plan, languages):
 
 
 def hygiene_section(plan, languages):
-    total, regex = sleep_count(plan, languages)
+    """The fixed-sleeps ceiling at today's count — written only with `--with test-hygiene` (OPT_IN)."""
+    total, regex = sleep_count(plan, languages) if "hygiene" in plan.opted else (None, None)
     if total is None:
         return None
     return {"roots": plan.test_roots, "skip_dirs": [], "extensions": suffixes_of(languages),
@@ -332,8 +357,21 @@ def coverage_report(plan):
     return None
 
 
+# Gates attach writes only when asked, `--with NAME`: the gate's name → its section, or for
+# rust-format its own name, being an entry of `commands`. Hygiene and changed-line coverage
+# refused nothing a top model wrote in the studies (DECISIONS.md 2026-11-19, 2026-11-23), and
+# a coverage report that happens to lie in the tree is not a person's decision to gate on it;
+# `cargo fmt` has not been put in front of an agent at all (the rule of 2026-11-23).
+OPT_IN = {"test-hygiene": "hygiene", "changed-coverage": "changed_coverage", "rust-format": "rust-format"}
+
+
 def changed_coverage_section(plan):
     report = coverage_report(plan)
+    if "changed_coverage" not in plan.opted:
+        if report is not None:
+            plan.notes.append("a coverage report (%s) is in the tree; changed-line coverage is attached only when asked: "
+                              "`--add --with changed-coverage` (it then runs with gate.py --postflight)." % report)
+        return None
     if report is None:
         plan.notes.append("no coverage report found (lcov.info or a Cobertura XML), so changed-line coverage was "
                           "not attached: have the tests write one, then run attach again (tier 2).")
@@ -347,7 +385,7 @@ def changed_coverage_section(plan):
 TESTS_TIMEOUT = 600   # seconds attach waits for the project's tests on day one
 NPM_PLACEHOLDER = "no test specified"   # what `npm init` puts in an empty test script
 LOCKFILE_MANAGERS = (("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("bun.lockb", "bun"), ("bun.lock", "bun"))
-ROOT_TEST_COMMANDS = (("Cargo.toml", "cargo test", "cargo"), ("go.mod", "go test ./...", "go"),
+ROOT_TEST_COMMANDS = (("Cargo.toml", "cargo test --no-fail-fast", "cargo"), ("go.mod", "go test ./...", "go"),
                       ("Package.swift", "swift test", "swift"))
 PYTEST_MARKERS = (("pyproject.toml", "[tool.pytest"), ("setup.cfg", "[tool:pytest]"), ("tox.ini", "[pytest]"))
 
@@ -383,6 +421,60 @@ def test_command(root):
     return None
 
 
+def _tests_run(plan, command, limit):
+    """(exit code, seconds) of the tests run once at the root; the code is None past `limit` seconds."""
+    started = time.time()
+    try:
+        proc = subprocess.run(["sh", "-c", command], cwd=plan.root, capture_output=True, text=True, timeout=max(limit, 1),
+                              stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return None, time.time() - started
+    return proc.returncode, time.time() - started
+
+
+def cargo_members(root):
+    """The packages of the Cargo workspace at `root`, by name; none when cargo cannot say."""
+    try:
+        proc = subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=root, capture_output=True, text=True,
+                              timeout=60, stdin=subprocess.DEVNULL)
+        return sorted(package["name"] for package in json.loads(proc.stdout)["packages"])
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        return []
+
+
+def members_sorted(plan, command, members):
+    """(members whose tests pass alone today, those whose tests fail), or None when the time
+    attach gives the tests runs out first."""
+    left, sorted_out = TESTS_TIMEOUT, {True: [], False: []}
+    for name in members:
+        code, took = _tests_run(plan, "%s -p %s" % (command, name), left)
+        left -= took
+        if code is None:
+            return None
+        sorted_out[code == 0].append(name)
+    return sorted_out[True], sorted_out[False]
+
+
+def passing_members(plan, command):
+    """A workspace whose tests fail as a whole may fail in one package only: one that needs a
+    service of its own, say. (the command over the packages whose tests pass alone today, the
+    packages left out), or None when that is none of them, all of them, or cannot be learned in
+    the time attach gives the tests."""
+    members = cargo_members(plan.root) if command.startswith("cargo ") else []
+    found = members_sorted(plan, command, members) if len(members) > 1 else None
+    if not found or not all(found):
+        return None
+    passing, failing = found
+    return "%s %s" % (command, " ".join("-p %s" % name for name in passing)), failing
+
+
+def tests_entry(command, tool):
+    """The `commands` entry for the tests. A suite that fails is run once more before the gate
+    says so: one test that fails only sometimes would otherwise send an agent after a failure
+    that is not its own."""
+    return {"name": "tests", "run": command, "needs": [tool], "retries": 1}
+
+
 def tests_section(plan):
     """A `commands` entry running the project's tests, so a change that breaks the build or a
     test fails the gate like any other. It is attached only when the tests pass today, which
@@ -392,8 +484,7 @@ def tests_section(plan):
     if found is None:
         return None
     command, tool = found
-    entry = {"name": "tests", "run": command, "needs": [tool]}
-    later = "add %s to \"commands\" in quality.json" % json.dumps(entry)
+    later = "add %s to \"commands\" in quality.json" % json.dumps(tests_entry(command, tool))
     if not plan.run_tests:
         plan.notes.append("--no-tests: `%s` was neither run nor attached; to gate on it, %s." % (command, later))
         return None
@@ -403,21 +494,214 @@ def tests_section(plan):
     if not shutil.which(tool):
         plan.notes.append("%s is not installed, so the tests (`%s`) were not attached: install it, then %s." % (tool, command, later))
         return None
-    started = time.time()
-    try:
-        proc = subprocess.run(["sh", "-c", command], cwd=plan.root, capture_output=True, text=True, timeout=TESTS_TIMEOUT,
-                              stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
+    return tests_tried(plan, command, tool, later)
+
+
+def tests_tried(plan, command, tool, later):
+    """Run the tests once and attach them, whole or the part of a workspace that passes; else say why not."""
+    code, took = _tests_run(plan, command, TESTS_TIMEOUT)
+    if code is None:
         plan.notes.append("the tests (`%s`) ran over %d minutes, too long for every agent stop, so they were not attached: "
                           "%s with \"postflight\": true to run them with --postflight." % (command, TESTS_TIMEOUT // 60, later))
         return None
+    if code:
+        narrower = passing_members(plan, command)
+        if narrower is None:
+            plan.notes.append("the tests fail today (`%s` exited %d), so they were not attached: once they pass, %s."
+                              % (command, code, later))
+            return None
+        whole, (command, failing) = command, narrower
+        plan.notes.append("the tests fail today as a whole (`%s` exited %d), in %s; the rest pass and now run at every agent "
+                          "stop as `%s`. Once all pass, put `%s` in that entry." % (whole, code, ", ".join(failing), command, whole))
+        return [tests_entry(command, tool)]
+    plan.notes.append("the tests (`%s`) passed in %ds and now run at every agent stop, once more if they fail (\"retries\"); "
+                      "\"postflight\": true on their entry runs them only with --postflight." % (command, round(took)))
+    return [tests_entry(command, tool)]
+
+
+# ---------------------------------------------------------------- the project's own linter and formatter
+
+RULES_GATE = "project-rules"
+RULES_RUN = "python3 quality/bin/project-rules.py"
+RUFF_CONFIGS = ("ruff.toml", ".ruff.toml")
+RUFF_RULES = (("ruff-check", "lint"), ("ruff-format", "format"))   # project-rules.py's name for each, and the word for it
+VENVS = (".venv", "venv")
+TOML_TABLE_RE = re.compile(r"\s*\[([^\[\]]+)\]\s*(?:#.*)?$")
+RUFF_TOP_LINT_RE = re.compile(r"^\s*(?:lint\b|(?:extend-)?select\b|ignore\b|per-file-ignores\b)", re.M)
+RUFF_TOP_FORMAT_RE = re.compile(r"^\s*format\b", re.M)
+HOOK_LINT_RE = re.compile(r"^\s*-?\s*id:\s*ruff(?:-check)?\s*(?:#.*)?$", re.M)
+HOOK_FORMAT_RE = re.compile(r"^\s*-?\s*id:\s*ruff-format\s*(?:#.*)?$", re.M)
+
+
+def _under(name, prefix):
+    """A table's name below `prefix` ("" for the prefix itself); None when it is not under it."""
+    if not prefix or name == prefix:
+        return name if not prefix else ""
+    return name[len(prefix) + 1:] if name.startswith(prefix + ".") else None
+
+
+def toml_tables(text, prefix=""):
+    """{table name below `prefix`: its lines} of a TOML text, read by its headers alone —
+    enough to see which of a tool's tables a project wrote, with no parser to install."""
+    tables, current = {}, (None if prefix else "")
+    for line in text.splitlines():
+        header = TOML_TABLE_RE.match(line)
+        if header:
+            current = _under(header.group(1).strip(), prefix)
+        if current is not None:
+            tables.setdefault(current, [])
+            tables[current] += [] if header else [line]
+    return {name: "\n".join(lines) for name, lines in tables.items()}
+
+
+def ruff_tables(root):
+    """({ruff table: its lines} from pyproject.toml and any ruff.toml, whether the project has a ruff configuration at all)."""
+    tables = toml_tables(_read_if_exists(os.path.join(root, "pyproject.toml")), "tool.ruff")
+    own = [name for name in RUFF_CONFIGS if os.path.isfile(os.path.join(root, name))]
+    for name in own:
+        tables.update(toml_tables(_read_if_exists(os.path.join(root, name))))
+    return tables, bool(tables or own)
+
+
+def _seen(*searches):
+    return any(pattern.search(text) for pattern, text in searches)
+
+
+def ruff_rules(root):
+    """(ruff's lint is the project's rule, ruff's format is) from what the project wrote:
+    `[tool.ruff…]` in pyproject.toml, a ruff.toml, or a ruff hook in its pre-commit config.
+    Format needs a format table or the ruff-format hook. Lint needs a lint table, a selection
+    of rules or the ruff hook — or a ruff configuration that says nothing of format, which
+    is what the lint study counted as a project that lints."""
+    tables, configured = ruff_tables(root)
+    hooks, top = _read_if_exists(os.path.join(root, ".pre-commit-config.yaml")), tables.get("", "")
+    formats = "format" in tables or _seen((RUFF_TOP_FORMAT_RE, top), (HOOK_FORMAT_RE, hooks))
+    lints = any(name.startswith("lint") for name in tables) or _seen((RUFF_TOP_LINT_RE, top), (HOOK_LINT_RE, hooks))
+    return lints or (configured and not formats), formats
+
+
+def ruff_refusal(plan, entry, what):
+    """Why the ruff entry is not written — ruff is not installed, this is a dry run, or ruff
+    could not judge one file of the tree both ways (project-rules.py --probe) — else None."""
+    later = "add %s to \"commands\" in quality.json" % json.dumps(entry)
+    if "needs" in entry and not shutil.which("ruff"):
+        return ("the project configures ruff, but ruff is not installed here, so its %s were not attached: "
+                "install the version the project uses, then attach.py --add, or %s." % (what, later))
+    if plan.dry_run:
+        return "would attach the project's own ruff (%s) as the %s gate, if it runs." % (what, RULES_GATE)
+    probe = [sys.executable, os.path.join(HERE, "project-rules.py"), *entry["run"].split()[2:], "--probe",
+             "--config", os.path.join(plan.root, "quality.json")]
+    proc = subprocess.run(probe, cwd=plan.root, capture_output=True, text=True)
     if proc.returncode != 0:
-        plan.notes.append("the tests fail today (`%s` exited %d), so they were not attached: once they pass, %s."
-                          % (command, proc.returncode, later))
+        return ("the project's ruff could not judge a file here, so its %s were not attached (%s): once it runs, %s."
+                % (what, (proc.stdout + proc.stderr).strip()[:300], later))
+    return None
+
+
+def venv_ruff(root):
+    """The ruff in the project's own virtual environment, when it has one."""
+    found = [os.path.join(root, venv, "bin", "ruff") for venv in VENVS]
+    return next((path for path in found if os.access(path, os.X_OK)), None)
+
+
+def ruff_entry(plan):
+    """A `commands` entry holding the changed files to the project's own ruff: what a change
+    adds fails, what the tree already carries does not (bin/project-rules.py). Written only
+    when the project configures ruff and ruff runs here — the project's .venv first, else
+    the PATH, which the entry then names as a need; attach installs nothing."""
+    kept = dict(pair for pair, on in zip(RUFF_RULES, ruff_rules(plan.root)) if on)
+    if not kept:
         return None
-    plan.notes.append("the tests (`%s`) passed in %ds and now run at every agent stop; \"postflight\": true on their "
-                      "entry runs them only with --postflight." % (command, round(time.time() - started)))
-    return [entry]
+    what = " and ".join(kept.values())
+    entry = {"name": RULES_GATE, "run": "%s %s" % (RULES_RUN, " ".join(kept))}
+    if not venv_ruff(plan.root):
+        entry["needs"] = ["ruff"]
+    refusal = ruff_refusal(plan, entry, what)
+    if refusal:
+        plan.notes.append(refusal)
+        return None
+    plan.notes.append("the project's own ruff (%s) now runs at every agent stop over the files a change touches; "
+                      "only what the change adds fails, not what the tree already carries." % what)
+    return entry
+
+
+RUSTFMT_CONFIGS = ("rustfmt.toml", ".rustfmt.toml")
+RUSTFMT_TIMEOUT = 120
+
+
+def _exits(command, root, timeout=RUSTFMT_TIMEOUT):
+    try:
+        return subprocess.run(command, cwd=root, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return -1
+
+
+def rustfmt_refusal(plan, entry):
+    """Why the rustfmt entry is not written — nobody asked for it, this is a dry run, cargo fmt
+    does not run here, or the tree does not pass it today — else None."""
+    later = "add %s to \"commands\" in quality.json" % json.dumps(entry)
+    if "rust-format" not in plan.opted:
+        return ("the project keeps a rustfmt.toml; `%s` is attached only when asked: attach.py --add --with rust-format "
+                "(no study has yet put it in front of an agent)." % entry["run"])
+    if plan.dry_run:
+        return "would run `%s` once, and attach it as a gate if the tree passes it." % entry["run"]
+    if not shutil.which("cargo") or _exits(["cargo", "fmt", "--version"], plan.root) != 0:
+        return "the project keeps a rustfmt.toml, but `cargo fmt` does not run here, so it was not attached: install rustfmt, then %s." % later
+    if _exits(entry["run"].split(), plan.root) != 0:
+        return "`%s` does not pass today, so it was not attached: once the tree is formatted, %s." % (entry["run"], later)
+    return None
+
+
+def rustfmt_entry(plan):
+    """`cargo fmt --all --check` as a `commands` entry, for a crate that keeps a rustfmt.toml —
+    only with `--with rust-format` (OPT_IN), and only when the tree passes it today, so
+    whatever fails later is what a change added. rustfmt reads sources and runs none of the
+    project's code."""
+    if not os.path.isfile(os.path.join(plan.root, "Cargo.toml")) or not any(os.path.isfile(os.path.join(plan.root, n)) for n in RUSTFMT_CONFIGS):
+        return None
+    entry = {"name": "rust-format", "run": "cargo fmt --all --check", "needs": ["cargo"]}
+    refusal = rustfmt_refusal(plan, entry)
+    plan.notes.append(refusal or "the project's rustfmt (`%s`) passes today and now runs at every agent stop." % entry["run"])
+    return None if refusal else entry
+
+
+def note_lint_script(plan):
+    """A package.json `lint` script is the project's own rule too, but whether it passes today
+    is only learnt by running it, and attach runs none of a project's scripts but its tests."""
+    if isinstance(package_scripts(plan.root).get("lint"), str):
+        manager = next((m for lock, m in LOCKFILE_MANAGERS if os.path.isfile(os.path.join(plan.root, lock))), "npm")
+        entry = {"name": "lint", "run": "%s run lint" % manager, "needs": [manager]}
+        plan.notes.append("package.json has a `lint` script; attach did not run it, so it is not a gate: if it passes today, "
+                          "add %s to \"commands\" in quality.json." % json.dumps(entry))
+
+
+def project_rules_off(plan):
+    plan.notes.append("--no-project-rules: the project's own linter and formatter were neither looked for nor attached.")
+
+
+# What marks a project's linter as already wired, in the `run` of a `commands` entry it has.
+PROJECT_RULES = ((ruff_entry, "ruff"), (rustfmt_entry, "cargo fmt"), (note_lint_script, "lint"))
+RULE_MAKERS = {True: PROJECT_RULES, False: ((project_rules_off, "--no-project-rules"),)}   # by plan.project_rules
+
+
+def commands_section(plan, have):
+    """The `commands` list: the project's own linter and formatter, then its tests. `have` is
+    the list a config already holds, if it holds one: its tests are not run again, and a
+    linter one of its entries already runs is not attached a second time."""
+    have = have or ()
+    runs = " ".join(str(entry.get("run")) for entry in have)
+    entries = list(filter(None, [make(plan) for make, mark in RULE_MAKERS[plan.project_rules] if mark not in runs]))
+    tests = [] if have else tests_section(plan) or []
+    return entries + tests or None
+
+
+def unwired_note(plan, existing):
+    """A config that is kept is not changed; a linter the project configures and no gate
+    runs is said, with the command that wires it."""
+    runs = " ".join(str(entry.get("run")) for entry in existing.get("commands") or [])
+    if plan.project_rules and "ruff" not in runs and any(ruff_rules(plan.root)):
+        plan.notes.append("the project configures ruff and no gate runs it: attach.py --add wires its lint and format "
+                          "in as a gate over the files a change touches (new findings only).")
 
 
 BLOCK_WORDS = len(AGENT_BLOCK.split())
@@ -491,10 +775,11 @@ def _manifest_entry(plan, pbx, roots):
     return entry if kept else None
 
 
-def config_for(plan, have=()):
-    """The tier 0 quality.json (plus complexity when lizard is installed, plus changed-line
-    coverage when a report exists, plus the tests when they pass) for what the survey found;
-    a section in `have`, which a config already holds, is not worked out (the tests not run)."""
+def config_for(plan, have):
+    """The tier 0 quality.json (plus complexity when lizard is installed, plus the project's
+    own linter and its tests as `commands`, plus the OPT_IN sections asked for) for what the
+    survey found; a section in `have`, the config already held ({} for none), is not worked
+    out (the tests not run), and of `commands` only the entries it lacks are."""
     languages = list(plan.languages)
     config = {"project": os.path.basename(os.path.abspath(plan.root))}
     if plan.docs:
@@ -511,9 +796,10 @@ def config_for(plan, have=()):
         config["exclusions"] = {"skip_dirs": skip, "baseline": "quality/exclusions-baseline.json"}
     sections = (("hygiene", lambda: hygiene_section(plan, languages)), ("complexity", lambda: complexity_section(plan, languages)),
                 ("changed_coverage", lambda: changed_coverage_section(plan)), ("manifests", lambda: manifests_section(plan)),
-                ("commands", lambda: tests_section(plan)))
+                ("commands", lambda: commands_section(plan, have.get("commands"))))
+    settled = set(have) - {"commands"}
     for key, make in sections:
-        section = None if key in have else make()
+        section = None if key in settled else make()
         if section is not None:
             config[key] = section
     return config
@@ -754,6 +1040,13 @@ def append_agent_block(plan, dry_run):
     return target
 
 
+def save_config(config_path, config, dry_run):
+    if not dry_run:
+        with open(config_path, "w") as handle:
+            json.dump(config, handle, indent=2)
+            handle.write("\n")
+
+
 def raise_ceiling_for_block(plan, config, config_path, doc, dry_run):
     """An existing doc_size entry for the document the block went into is raised by the
     block's words in the same write, and the report says so — attach's edit must not be
@@ -763,10 +1056,7 @@ def raise_ceiling_for_block(plan, config, config_path, doc, dry_run):
         if _same_file(plan.root, name, doc) and _words(os.path.join(plan.root, name)) > int(entry.get("ceiling", 0)):
             entry["ceiling"] = int(entry["ceiling"]) + BLOCK_WORDS
             plan.say("quality.json", "doc_size: %s ceiling raised by %d for the cleat block" % (name, BLOCK_WORDS))
-            if not dry_run:
-                with open(config_path, "w") as handle:
-                    json.dump(config, handle, indent=2)
-                    handle.write("\n")
+            save_config(config_path, config, dry_run)
 
 
 PRE_PUSH = """#!/bin/sh
@@ -851,22 +1141,27 @@ def write_baselines(plan, config, dry_run, only=None):
             plan.notes.append("%s could not write its baseline: %s" % (script, (proc.stdout + proc.stderr).strip()))
 
 
+def more_commands(existing, generated):
+    """`commands` is the one section added to: the entries attach would write that the
+    list lacks go in front of it. {} when the config has no list or nothing is lacking."""
+    if not existing.get("commands") or not generated.get("commands"):
+        return {}
+    return {"commands": generated["commands"] + list(existing["commands"])}
+
+
 def add_sections(plan, existing, generated, config_path, dry_run):
     """The sections attach would write today that `existing` lacks, merged in and their
     baselines written; what is already there is not touched."""
-    missing = [k for k in generated if k not in existing and k != "project"]
-    if not missing:
+    additions = {key: generated[key] for key in generated if key not in existing and key != "project"}
+    additions.update(more_commands(existing, generated))
+    if not additions:
         plan.say("quality.json", "kept (every gate attach would add is already there)")
         return existing
-    merged = dict(existing)
-    for key in missing:
-        merged[key] = generated[key]
-    plan.say("quality.json", "added: " + ", ".join(missing))
-    if not dry_run:
-        with open(config_path, "w") as handle:
-            json.dump(merged, handle, indent=2)
-            handle.write("\n")
-    write_baselines(plan, merged, dry_run, only=missing)
+    merged = dict(existing, **additions)
+    named = {"commands": "commands: " + ", ".join(entry["name"] for entry in generated.get("commands", []))}
+    plan.say("quality.json", "added: " + ", ".join(named.get(key, key) for key in additions))
+    save_config(config_path, merged, dry_run)
+    write_baselines(plan, merged, dry_run, only=list(additions))
     return merged
 
 
@@ -894,20 +1189,38 @@ def migrate_config(plan, existing, config_path, dry_run):
         plan.say("quality.json", "complexity: the retired SwiftLint-native section rewritten as tool: swiftlint")
         plan.notes.append("the SwiftLint baseline was in SwiftLint's own format: write the new one with "
                           "`quality/bin/check-complexity.py --write-baseline` (on a machine with swiftlint).")
-    if not dry_run:
-        with open(config_path, "w") as handle:
-            json.dump(migrated, handle, indent=2)
-            handle.write("\n")
+    save_config(config_path, migrated, dry_run)
     return migrated
+
+
+def _replaced_sections(config_path):
+    """The sections of the quality.json --force is about to rewrite; none when there is no file to read."""
+    try:
+        with open(config_path) as handle:
+            return list(json.load(handle))
+    except (OSError, ValueError):
+        return []
+
+
+def note_dropped(plan, replaced, generated):
+    """--force writes what attach writes today: a gate the old file had and the new one lacks
+    stops running, and that is said, with how to ask for the ones attach writes on request."""
+    dropped = [key for key in replaced if key not in generated]
+    if dropped:
+        asked = ["--with " + name for name, section in OPT_IN.items() if section in dropped]
+        plan.notes.append("--force: the quality.json it replaced had %s, which the new one does not, so those gates no longer run%s."
+                          % (", ".join(dropped), " (%s writes them again)" % " ".join(asked) if asked else ""))
 
 
 def settle_config(plan, root, dry_run, force, add):
     """The quality.json the rest of attach works from: written fresh, kept, or added to."""
     config_path = os.path.join(root, "quality.json")
     if not os.path.isfile(config_path) or force:
-        generated = config_for(plan)
+        replaced = _replaced_sections(config_path)
+        generated = config_for(plan, {})
         write_text(plan, "quality.json", json.dumps(generated, indent=2) + "\n", dry_run, force=True)
         write_baselines(plan, generated, dry_run)
+        note_dropped(plan, replaced, generated)
         return generated
     with open(config_path) as handle:
         existing = json.load(handle)
@@ -916,6 +1229,7 @@ def settle_config(plan, root, dry_run, force, add):
     if add:
         return add_sections(plan, existing, config_for(plan, have=existing), config_path, dry_run)
     plan.say("quality.json", "kept (already there — --add merges missing gates, --force rewrites it)")
+    unwired_note(plan, existing)
     return existing
 
 
@@ -938,8 +1252,10 @@ def ignore_runtime_files(plan, dry_run):
             handle.write(("" if not existing or existing.endswith("\n") else "\n") + "\n".join(missing) + "\n")
 
 
-def attach(root, dry_run, force, do_refresh=False, add=False, git_hooks=False, ci=False, run_tests=True):
+def attach(root, dry_run, force, do_refresh=False, add=False, git_hooks=False, ci=False, run_tests=True, opted=(), project_rules=True):
     plan = Plan(root)
+    plan.opted = {OPT_IN[name] for name in opted}
+    plan.project_rules = project_rules
     plan.refreshing = do_refresh
     plan.force = force
     plan.dry_run = dry_run
@@ -955,11 +1271,18 @@ def attach(root, dry_run, force, do_refresh=False, add=False, git_hooks=False, c
     if git_hooks:
         write_git_hook(plan, dry_run)
     if ci:
-        lizard_step = "      - run: pip install lizard\n" if "complexity" in config else ""
-        write_text(plan, os.path.join(".github", "workflows", "cleat.yml"), CI_WORKFLOW % {"install": lizard_step}, dry_run)
+        write_text(plan, os.path.join(".github", "workflows", "cleat.yml"), CI_WORKFLOW % {"install": ci_installs(config)}, dry_run)
         write_text(plan, os.path.join(".github", "CODEOWNERS"), CODEOWNERS % {"owner": owner_handle(root)}, dry_run)
     plan.ci = ci
     return plan, config
+
+
+def ci_installs(config):
+    """The workflow steps that put a gate's tool on the runner: lizard for complexity, ruff for
+    the project's own lint — the same ruff judges a file before and after, whichever version."""
+    tools = (["lizard"] if "complexity" in config else []) + \
+            (["ruff"] if any(entry.get("name") == RULES_GATE for entry in config.get("commands") or []) else [])
+    return "      - run: pip install %s\n" % " ".join(tools) if tools else ""
 
 
 def _found_lines(plan, config):
@@ -1024,13 +1347,17 @@ def main():
     parser.add_argument("--git-hooks", action="store_true", help="also write a pre-push git hook that runs the gates")
     parser.add_argument("--ci", action="store_true", help="also write the CI workflow and CODEOWNERS, and print the ruleset command")
     parser.add_argument("--no-tests", action="store_true", help="do not run the project's tests, nor attach them as a gate")
+    parser.add_argument("--with", dest="opted", action="append", default=[], choices=sorted(OPT_IN), metavar="GATE",
+                        help="also write a gate attach leaves out unless asked: %s (repeatable; with --add on an attached project)" % ", ".join(sorted(OPT_IN)))
+    parser.add_argument("--no-project-rules", action="store_true",
+                        help="do not attach the project's own linter and formatter (ruff) as a gate")
     args = parser.parse_args()
     root = os.path.abspath(args.into) if args.into else os.path.dirname(os.path.dirname(HERE))
     if not os.path.isdir(root):
         print("FAIL: no such directory: %s" % root, file=sys.stderr)
         return 2
     try:
-        plan, config = attach(root, args.dry_run, args.force, args.refresh, args.add, args.git_hooks, args.ci, not args.no_tests)
+        plan, config = attach(root, args.dry_run, args.force, args.refresh, args.add, args.git_hooks, args.ci, not args.no_tests, args.opted, not args.no_project_rules)
     except Busy as problem:
         print("FAIL: %s" % problem, file=sys.stderr)
         return 2

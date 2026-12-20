@@ -66,8 +66,23 @@ def masked_raw_strings(text):
     return RAW_STRING_RE.sub(blank, text)
 
 
+# `b'_'`, `b'\n'`, `b'\''`, `b'\x7f'`: not the `b'` that ends the char literal `'b'`.
+BYTE_LITERAL_RE = re.compile(r"""(?<![\w"'])b'(?:\\.[^'\n]*|[^'\\\n])'""")
+
+
+def masked_byte_literals(text):
+    """`text` with every Rust byte literal written as a number of the same width. lizard
+    reads the quote of `b'_'` as opening a text that runs to the next apostrophe in the
+    file, often a lifetime many lines on, and measures nothing in between as code."""
+    return BYTE_LITERAL_RE.sub(lambda match: "0".ljust(len(match.group(0))), text)
+
+
+def masked_rust(text):
+    return masked_byte_literals(masked_raw_strings(text))
+
+
 # The languages lizard reads from a masked copy: {language: (suffix, the mask)}.
-MASKED = {"rust": (".rs", masked_raw_strings), "swift": (".swift", swift.masked)}
+MASKED = {"rust": (".rs", masked_rust), "swift": (".swift", swift.masked)}
 MASKED_SUFFIXES = tuple(suffix for suffix, _ in MASKED.values())
 
 

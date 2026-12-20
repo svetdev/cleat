@@ -167,6 +167,47 @@ try:
     else:
         check("lizard is not installed, so the raw-string fixture's end-to-end half is not exercised (CI installs it)", True)
 
+    # --- a Rust byte literal must not hide the code after it. lizard reads the quote of
+    # `b'_'` as opening a text that runs to the next apostrophe in the file — here the
+    # lifetime in `name` — and measures nothing in between.
+    byte_lines = [
+        "fn is_word(b: u8) -> bool {",                                # 1
+        "    b == b'_' || b == b'\\n' || b == b'\\x7f'",
+        "}",
+        "",
+        "fn second(x: i32) -> i32 { if x > 0 { 1 } else { 2 } }",     # 5
+        "",
+        "fn name() -> &'static str { \"a\" }",                        # 7
+        "",
+        "fn last(c: char) -> bool { c == 'b' || c == 'a' }",          # 9
+        "",
+    ]
+    byte_text = "\n".join(byte_lines)
+    masked_lines = complexity.masked_rust(byte_text).split("\n")
+    check("masking a byte literal keeps every line at its own length",
+          [len(line) for line in masked_lines] == [len(line) for line in byte_lines], str(masked_lines))
+    check("each byte literal is written as a number, whatever it escapes",
+          masked_lines[1].split() == "b == 0 || b == 0 || b == 0".split(), repr(masked_lines[1]))
+    check("a char literal, a lifetime and the code around them are left exactly as they were",
+          masked_lines[:1] + masked_lines[2:] == byte_lines[:1] + byte_lines[2:], str(masked_lines))
+    check("a byte literal of an apostrophe is one too",
+          complexity.masked_byte_literals("x == b'\\'' && y") == "x == 0     && y")
+    check("the b that ends an identifier or sits in a char literal opens no byte literal",
+          complexity.masked_byte_literals("('b', 'c') tab'x'") == "('b', 'c') tab'x'")
+    byte_src = os.path.join(tmp, "byte", "word.rs")
+    write(byte_src, byte_text)
+    if shutil.which("lizard"):
+        measured, _ = complexity.functions_from_csv(complexity.run_lizard([byte_src], ["rust"], []), skip_rust_tests=False)
+        check("every function in a file with a byte literal is measured, each at its own lines",
+              sorted((f.name, f.line, f.end) for f in measured)
+              == [("is_word", 1, 3), ("last", 9, 9), ("name", 7, 7), ("second", 5, 5)],
+              str(sorted((f.name, f.line, f.end) for f in measured)))
+        unmasked, _ = complexity.functions_from_csv(complexity._lizard([byte_src], ["rust"], []), skip_rust_tests=False)
+        check("the fixture is still hostile: unmasked, lizard loses functions after the byte literal",
+              len(unmasked) < 4, str(sorted(f.name for f in unmasked)))
+    else:
+        check("lizard is not installed, so the byte-literal fixture's end-to-end half is not exercised (CI installs it)", True)
+
     # --- lizard runs a TypeScript `function` with a plain return type past its closing brace,
     # through the interfaces after it; the reader cuts the span back to the body, and only shortens.
     typed = os.path.join(tmp, "typed", "api.ts")

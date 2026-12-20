@@ -56,7 +56,10 @@ front of it. It blocks once per distinct failure set, not once per stop:
 the report that blocked is fingerprinted under `quality/.running/`, and a
 later stop carrying the identical report gets one line and exit 0 rather
 than the whole report again, so a failure the agent cannot fix — a policy
-question for a person — stops costing a report every turn. Any change in
+question for a person — stops costing a report every turn. The memory is
+kept per session (the event's `session_id`; callers that name none share
+one): a new session on a tree an earlier one left red is shown the report
+once, not the one line. Any change in
 any gate's output — a file fixed, a file broken, a count moved — is a new
 report and blocks again, also when the event's `stop_hook_active` says the
 agent is already continuing because of this hook: a fix that breaks
@@ -120,6 +123,15 @@ SCOPED = {"complexity", "escapes", "conventions", "crap"}
 CHANGED_ONLY = {"duplication"}
 # How long a `commands` entry may run before it fails, in seconds, unless it names its own.
 COMMAND_TIMEOUT = 1800
+# How often a `commands` entry may ask to be run again after failing ("retries").
+MAX_RETRIES = 3
+# A failing command's output as the Stop hook hands it to the agent: past REPORT_LIMIT characters only the
+# lines that name a failure (REPORT_NAMED characters of them, the latest) and the end (REPORT_TAIL) are sent.
+REPORT_LIMIT, REPORT_NAMED, REPORT_TAIL = 12000, 6000, 4000
+# The marks are those of cargo, pytest, go, TAP, node --test (✖), jest (✕) and vitest (×).
+FAILURE_LINE_RE = re.compile(r"FAIL|[Ff]ailed\b|[Ff]ailures?\b|\bfail \d|panicked at|Error\b|\berror\b|[Aa]ssert|^not ok\b|Traceback"
+                             r"|^\s+(?:left|right):|[✗✘✖✕×]")
+TIMED_OUT = 124   # a command stopped at its timeout, as timeout(1) exits: failed, and not worth running again
 # Gates that judge a coverage report, and so run after the `commands` that may write it.
 READS_REPORT = {"changed-coverage", "crap"}
 # Gates that take --tighten, which the Stop hook passes: a baseline entry the agent's change
@@ -147,7 +159,7 @@ GUARDED_PATH_RE = re.compile(r"(?:^|/)" + POLICY_PATHS)   # by name alone: a rel
 
 
 class Gate:
-    def __init__(self, name, script, strict, postflight, extra=(), section=None, spec=None, shell=None, needs=(), advisory=False, timeout=None):
+    def __init__(self, name, script, strict, postflight, extra=(), section=None, spec=None, shell=None, needs=(), advisory=False, timeout=None, retries=0):
         self.name = name
         self.advisory = advisory  # a look ahead (CRAP's --estimate): its output is shown, it never fails the run
         self.script = os.path.join(HERE, script) if script else None
@@ -159,6 +171,7 @@ class Gate:
         self.shell = shell       # for a `commands` entry: the project's own check, run through the shell
         self.needs = list(needs)  # … and the tools it needs on the PATH
         self.timeout = timeout   # … and the seconds it may run; cleat's own checks have no limit
+        self.retries = retries   # … and how often it is run again after failing, for a suite with a test that fails only sometimes
         self.tighten = False     # the Stop hook's: lower the baseline to what the code has as it judges
 
     @property
@@ -229,15 +242,23 @@ def from_list(config):
 def from_commands(config):
     """One Gate per entry of the `commands` list — the project's own checks, run by this
     runner beside cleat's so one command is the whole preflight: `{"name", "run",
-    "needs": [tools], "postflight": bool, "timeout": seconds}`. Exit 0 passes; anything
-    else fails, and so does running past the timeout."""
+    "needs": [tools], "postflight": bool, "timeout": seconds, "retries": times}`. Exit 0 passes;
+    anything else fails, and so does running past the timeout. One with "retries" is run again
+    after failing, that many times at most, and passes when a run does, saying that it took one."""
     gates = []
     for entry in config.data.get("commands", []):
         if not entry.get("name") or not entry.get("run"):
             raise KeyError("%s: every \"commands\" entry needs \"name\" and \"run\"; got %r" % (config.file, entry))
         gates.append(Gate(entry["name"], None, False, bool(entry.get("postflight")), shell=entry["run"], needs=entry.get("needs", []),
-                          timeout=_timeout_of(entry, config)))
+                          timeout=_timeout_of(entry, config), retries=_retries_of(entry, config)))
     return gates
+
+
+def _retries_of(entry, config):
+    times = entry.get("retries", 0)
+    if isinstance(times, bool) or not isinstance(times, int) or not 0 <= times <= MAX_RETRIES:
+        raise KeyError("%s: command %r: \"retries\" is a whole number from 0 to %d; got %r" % (config.file, entry["name"], MAX_RETRIES, times))
+    return times
 
 
 def _timeout_of(entry, config):
@@ -294,7 +315,7 @@ def _wait(gate, command, root):
         out, _ = proc.communicate()
         out = out.rstrip("\n") + "\nFAIL: still running after %g seconds, so it was stopped. Find what it waits on, " \
                                 "or give this command a longer \"timeout\" in quality.json." % gate.timeout
-        return 1, out.lstrip("\n")
+        return TIMED_OUT, out.lstrip("\n")
     return proc.returncode, out.rstrip("\n")
 
 
@@ -427,6 +448,12 @@ def flag_shaped(files):
 def _run_one(g, config_path, strict, changed_only):
     """One gate's (code, output), with a project's own command failing on any non-zero exit."""
     code, out = run(g, config_path, strict, changed_only)
+    for again in range(1, g.retries + 1):
+        if code in (0, TIMED_OUT):   # a suite that hangs would hang again, for as long
+            break
+        code, out = run(g, config_path, strict, changed_only)
+        if not code:
+            out = "failed, then passed when run again (run %d): something in it fails only sometimes." % (again + 1)
     return (1 if g.shell and code else code), out
 
 
@@ -578,23 +605,35 @@ def fail(message):
     return 2
 
 
-MAX_BLOCKS = 5   # stops in a row one continuation can have blocked, each on a report that changed
+MAX_BLOCKS = 5     # stops in a row one continuation can have blocked, each on a report that changed
+MAX_SESSIONS = 16  # sessions whose last report is remembered; the oldest is dropped, and is shown its report once more
+NO_SESSION = "-"   # the one slot every caller that names no session shares: a person, a harness without ids
 
 
-def stop_hook_active():
-    """Whether the agent is already continuing because this hook blocked its last stop —
-    Claude Code says so in the Stop event on stdin. It bounds how often a changing report
-    can block (`spent`); it does not by itself let a stop through."""
+def stop_event():
+    """The Stop event Claude Code pipes to the hook, as a dict; {} when nothing was piped in
+    or it is not a JSON object — a person running `--hook` by hand, another harness."""
     try:
         if sys.stdin.isatty() or not selectors.select([sys.stdin], [], [], 0.5)[0]:
-            return False  # nothing piped in: not a Stop event
-        return bool(json.loads(sys.stdin.read() or "{}").get("stop_hook_active"))
+            return {}  # nothing piped in: not a Stop event
+        event = json.loads(sys.stdin.read() or "{}")
     except (ValueError, OSError):
-        return False
+        return {}
+    return event if isinstance(event, dict) else {}
+
+
+def session_of(event):
+    """Whose memory of a report this stop reads and writes: a digest of the event's
+    `session_id`, so the file holds no id and no text an event chose. A report one session
+    was shown is news to the next — it never saw it — so memory is kept per session."""
+    session = event.get("session_id")
+    if not isinstance(session, str) or not session:
+        return NO_SESSION
+    return hashlib.sha256(session.encode("utf-8", "replace")).hexdigest()[:16]
 
 
 def _last_report_path(root):
-    """Where the fingerprint of the last blocked report is kept: beside the run locks,
+    """Where the fingerprints of the reports that blocked are kept: beside the run locks,
     under `quality/.running/`, which every consumer already gitignores. This is run
     state, not policy, and losing it only costs one extra report."""
     return os.path.join(root, "quality", runlock.DIRNAME, "hook-last-report") if root else None
@@ -607,26 +646,40 @@ def _report_digest(failures):
     return hashlib.sha256(body.encode("utf-8", "replace")).hexdigest()
 
 
-def same_as_last_report(failures, root):
-    """Whether these failures are the report that already blocked a stop. No memory of
-    one — absent, unreadable, no root — means no, so the hook blocks: the safe direction."""
+def _reports(path):
+    """{session: (fingerprint, blocked stops in a row)}, oldest first, one `session
+    fingerprint count` line each. A line that does not read that way — a file an older
+    cleat wrote — is nothing remembered."""
+    try:
+        with open(path) as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return {}
+    known = {}
+    for line in lines:
+        parts = line.split()
+        if len(parts) == 3 and parts[2].isdigit():
+            known[parts[0]] = (parts[1], int(parts[2]))
+    return known
+
+
+def _last_report(path, session):
+    """(fingerprint, blocked stops in a row) as last remembered for this session; nothing
+    remembered is ("", 0)."""
+    return _reports(path).get(session, ("", 0))
+
+
+def same_as_last_report(failures, root, session=NO_SESSION):
+    """Whether these failures are the report that already blocked a stop of this session. No
+    memory of one — absent, unreadable, no root, another session's — means no, so the hook
+    blocks: the safe direction."""
     path = _last_report_path(root)
     if not path:
         return False
-    return _last_report(path)[0] == _report_digest(failures)
+    return _last_report(path, session)[0] == _report_digest(failures)
 
 
-def _last_report(path):
-    """(fingerprint, blocked stops in a row) as last remembered; nothing remembered is ("", 0)."""
-    try:
-        with open(path) as handle:
-            digest, _, count = handle.read().strip().partition("\n")
-        return digest, int(count or 1)
-    except (OSError, ValueError):
-        return "", 0
-
-
-def spent(root, continuing):
+def spent(root, continuing, session=NO_SESSION):
     """Whether this continuation has been blocked as often as the hook allows. Each new report
     blocks, so an agent that breaks one thing fixing another is sent back; a report that never
     settles (a gate whose output moves on its own) would send it back forever, so MAX_BLOCKS
@@ -634,27 +687,34 @@ def spent(root, continuing):
     if not continuing:
         return False
     path = _last_report_path(root)
-    return not path or _last_report(path)[1] >= MAX_BLOCKS
+    return not path or _last_report(path, session)[1] >= MAX_BLOCKS
 
 
-def remember_report(failures, root, continuing):
-    """Record the report just sent, so the next stop carrying it can stay quiet, and how many
-    stops in a row this continuation has had blocked. A write that fails is not worth a
-    verdict: the hook simply reports once more."""
+def remember_report(failures, root, continuing, session=NO_SESSION):
+    """Record the report just sent to this session, so its next stop carrying it can stay
+    quiet, and how many stops in a row this continuation has had blocked. Only the
+    MAX_SESSIONS most recent sessions are kept, so sessions that end red cannot pile up. A
+    write that fails is not worth a verdict: the hook simply reports once more."""
     path = _last_report_path(root)
     if not path:
         return
-    blocks = _last_report(path)[1] + 1 if continuing else 1
+    known = _reports(path)
+    before = known.pop(session, ("", 0))[1]
+    blocks = before + 1 if continuing else 1
+    known[session] = (_report_digest(failures), blocks)   # last in the file: the most recent
+    kept = list(known.items())[-MAX_SESSIONS:]
+    scratch = "%s.%d" % (path, os.getpid())
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as handle:
-            handle.write("%s\n%d\n" % (_report_digest(failures), blocks))
+        with open(scratch, "w") as handle:
+            handle.write("".join("%s %s %d\n" % (name, digest, count) for name, (digest, count) in kept))
+        os.replace(scratch, path)   # whole or not at all: two sessions may stop at once
     except OSError:
         pass
 
 
 def forget_report(root):
-    """Green: whatever fails next is news again, and blocks."""
+    """Green: whatever fails next is news again, to every session, and blocks."""
     path = _last_report_path(root)
     if not path:
         return
@@ -685,14 +745,43 @@ def print_failures(failures, again, repeat=False):
         return
     print("cleat: %d quality gate(s) failed — fix what each names, then stop again:" % len(failures), file=sys.stderr)
     for g, out in failures:
-        print("[%s]\n%s" % (g.name, out), file=sys.stderr)
+        print("[%s]\n%s" % (g.name, trimmed(out, g.shell) if g.shell else out), file=sys.stderr)
+
+
+def _latest(lines, room):
+    """The last of `lines` that fit in `room` characters, in their order."""
+    kept = []
+    for line in reversed(lines):
+        room -= len(line) + 1
+        if room < 0:
+            break
+        kept.append(line)
+    return kept[::-1]
+
+
+def trimmed(out, command):
+    """A failing command's output, short enough to be read: a suite of thousands of tests
+    prints every one that passed, and the agent's context is not the place for them. Past
+    REPORT_LIMIT characters what is kept is the lines that name a failure, each with the two
+    after it, and the end of the output, with a line saying how much was left out."""
+    if len(out) <= REPORT_LIMIT:
+        return out
+    lines = out.splitlines()
+    tail = _latest(lines, REPORT_TAIL)
+    body = lines[:len(lines) - len(tail)]
+    named = sorted({j for i, line in enumerate(body) if FAILURE_LINE_RE.search(line) for j in range(i, min(i + 3, len(body)))})
+    shown = _latest([body[j][:400] for j in named], REPORT_NAMED)
+    head = "(%d lines of output; shown are %d that name a failure and the last %d. Run `%s` to read all of it.)" \
+           % (len(lines), len(shown), len(tail), command)
+    return "\n".join([head] + shown + ["..."] + tail)
 
 
 def finish(failures, hook, root=None, results=()):
     """The exit code — and, in hook mode, the failures on stderr, which is what the
     agent's harness hands back to it. Exit 2 blocks the stop once per distinct failure
-    set: a later stop that would send the identical report gets one line and exit 0, so a
-    failure the agent cannot fix does not re-send its report every turn. Any change in
+    set and session: a later stop of that session that would send the identical report gets
+    one line and exit 0, so a failure the agent cannot fix does not re-send its report every
+    turn; a session that was never shown it is. Any change in
     any gate's output — a file fixed, a file broken, a count moved — blocks again, also
     when the agent is already continuing from a blocked stop, up to MAX_BLOCKS stops in
     a row; CI holds the line for whatever stays red."""
@@ -702,13 +791,14 @@ def finish(failures, hook, root=None, results=()):
         forget_report(root)
         record_hook(root, failures, False, list(results))
         return 0
-    continuing = stop_hook_active()
-    repeat = same_as_last_report(failures, root)
-    again = repeat or spent(root, continuing)
+    event = stop_event()
+    continuing, session = bool(event.get("stop_hook_active")), session_of(event)
+    repeat = same_as_last_report(failures, root, session)
+    again = repeat or spent(root, continuing, session)
     record_hook(root, failures, again, list(results))
     print_failures(failures, again, repeat)
     if not again:
-        remember_report(failures, root, continuing)
+        remember_report(failures, root, continuing, session)
     return 0 if again else 2
 
 

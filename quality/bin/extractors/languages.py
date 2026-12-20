@@ -32,10 +32,16 @@ LANGUAGES = {
         "suffixes": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
         "patterns": {
             "any": r":\s*any\b|\bas\s+any\b|<any>",
+            # `x as unknown as Foo` is the assertion the compiler cannot refuse. One `as Foo` is not here: the
+            # compiler still checks that the two types overlap, and it is how a union is narrowed.
+            "double assertion": r"\bas\s+unknown(?:\s*\)\s*|\s+)as\b",
             "ts-ignore": r"@ts-(?:ignore|expect-error|nocheck)",
             "eslint-disable": r"eslint-disable",
             "no cover": r"\b(?:istanbul|c8|v8)\s+ignore\b",
-            "non-null assertion": r"[\w)\]]!\.",
+            # `x!` before what can follow a value: `.`, `[`, `(`, `,`, `;`, a closing bracket, ` as`, the `:` of a
+            # definite assignment (`name!: string`), or the end of a line that is not a comment — a sentence
+            # ends in `!` too. `!=`, `!==` and a `!` that negates never follow a name with one of those.
+            "non-null assertion": r"[\w)\]]!(?=[.\[(,;)\]}:]|\s+as\b)|^(?=(?!\s*(?://|/?\*))(?:(?!//)[^\n])*[\w)\]]!\s*$)",
             "skipped test": r"\b(?:it|test|describe)\.(?:skip|only)\(|\bx(?:it|test|describe)\(",
         },
     },
@@ -57,7 +63,8 @@ LANGUAGES = {
             "unwrap": r"\.unwrap\(\)",
             "expect": r"\.expect\(",
             "unsafe": r"\bunsafe\s*\{",
-            "allow": r"#!?\[allow\(",
+            # `#[expect(...)]` silences a lint as `#[allow(...)]` does; `cfg_attr(test, allow(...))` is one behind a condition.
+            "allow": r"#!?\[(?:allow|expect)\(|#!?\[cfg_attr\([^\]\n]*\b(?:allow|expect)\(",
             "todo": r"\b(?:todo|unimplemented)!\(",
             "no cover": r"\bcoverage\(off\)|tarpaulin::skip|not\(tarpaulin_include\)|not\(coverage\)|LCOV_EXCL|grcov-excl",
             "skipped test": r"#\[ignore\b",

@@ -69,6 +69,11 @@ item worktree reading the main checkout's coverage run — names paths that are 
 this checkout's. When nothing it names is under the root, the other worktrees are
 mapped onto this one and it is read again, with a NOTE; no path_map is needed.
 
+A generated file a person accepted (check-exclusions.py's baseline, while the file
+still carries its header) is not judged, as the complexity gate does not read it. A
+header alone leaves nothing out. A checked-in build of the source carries no header:
+a glob in `crap.complexity.exclude` leaves it out, the one attach writes for complexity.
+
 Everything that names the project is the `crap` section of `quality.json`,
 found by walking up from the working directory or named with `--config` (see
 quality_config.py). Paths in it are relative to the file's directory, and
@@ -116,7 +121,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import quality_config
 import ratchet
-from extractors import changed, languages, complexity as complexity_readers
+from extractors import census, changed, languages, complexity as complexity_readers
 from extractors import coverage as coverage_reports
 
 SECTION = "crap"
@@ -327,6 +332,19 @@ def lizard_suffixes(names):
 
 
 def complexities_for(args, settings):
+    """({(file, line): cc}, {(file, line): end}) for the functions written by hand: those of
+    a generated file a person accepted (check-exclusions.py) are a tool's output, which no
+    test of the project runs, and the complexity gate leaves them unread too. One not yet
+    accepted is judged like the rest."""
+    complexities, ends = measured_complexities(args, settings)
+    made = census.accepted(settings.config) if settings.has() else set()
+    if made:
+        root = os.path.realpath(settings.root)
+        complexities = {(path, line): cc for (path, line), cc in complexities.items() if os.path.relpath(path, root) not in made}
+    return complexities, ends
+
+
+def measured_complexities(args, settings):
     """({(file, line): cc}, {(file, line): end}) — from --lint (SwiftLint json, no ends),
     a saved lizard run, or the reader `crap.complexity.tool` names; SwiftLint otherwise."""
     if args.lint:
@@ -589,7 +607,7 @@ def estimate(args, settings):
     repo = os.path.abspath(args.repo) if args.repo else settings.root
     over = [ratchet.Finding(f, line, t, {"cc": cc, "coverage": round(cov, 2), "crap": round(score, 1)})
             for f, line, t, cc, cov, score in judge(complexities, coverage, threshold, repo, ends, recorded_only=True)]
-    entries, _ = ratchet.read(settings.path(args.baseline, "baseline"))
+    entries, _ = ratchet.read(settings.path(args.baseline, "baseline"), repo)
     verdict = ratchet.judge(*ratchet.restrict(over, entries, args.only), ["crap"], renames=True)
     if verdict.failed:
         print_estimate(verdict, threshold, sources_read, args.fail)
@@ -653,7 +671,7 @@ def gate(args, settings):
         ratchet.write(baseline_path, over, measured)
         print("baseline written: %d function(s) over CRAP %g" % (len(over), threshold))
         return 0
-    entries, stored = ratchet.read(baseline_path)
+    entries, stored = ratchet.read(baseline_path, repo)
     untouched = ratchet.outside(entries, args.only)
     verdict = ratchet.judge(*ratchet.restrict(over, entries, args.only), ["crap"], stored, measured, renames=True)
     gate = ratchet.Gate(

@@ -12,7 +12,12 @@ to CLAUDE.md once; the workflow and CODEOWNERS exist, the latter naming the
 origin's owner with --ci and nothing under .github without; attaching again changes nothing; --refresh replaces the
 template's files and keeps the project's; --add merges the gates a config
 lacks and writes their baselines; and a new escape then fails the gates in
-hook mode. Writes nothing outside a temporary directory.
+hook mode. Test hygiene and changed-line coverage are written only with
+`--with`, and a --force that drops a gate says so. A project that configures
+ruff gets its lint and format as a `commands` gate over the changed files —
+new findings only, through a stand-in `ruff` on the PATH, so nothing is
+installed — and a project that configures none gets none. Writes nothing
+outside a temporary directory.
 
   python3 quality/tests/test-attach.py
 """
@@ -20,7 +25,7 @@ import json, os, shutil, subprocess, sys, tempfile
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from harness import Suite, write
+from harness import Suite, write, stub_ruff, path_without
 SCRIPT = os.path.join(os.path.dirname(HERE), "bin", "attach.py")
 suite = Suite("test-attach"); check = suite.check
 
@@ -31,15 +36,20 @@ def read(path):
         return handle.read()
 
 
-def run(*args):
-    proc = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True)
+def run(*args, env=None):
+    proc = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True, env=env)
     return proc.returncode, proc.stdout + proc.stderr
 
 
-def gate(root, *args):
+def gate(root, *args, env=None, stdin=None):
     proc = subprocess.run([sys.executable, os.path.join(root, "quality", "bin", "gate.py"), *args],
-                          capture_output=True, text=True, cwd=root)
+                          capture_output=True, text=True, cwd=root, env=env, input=stdin, stdin=subprocess.DEVNULL if stdin is None else None)
     return proc.returncode, proc.stdout, proc.stderr
+
+
+def commit(root):
+    subprocess.run(["git", "-C", root, "add", "-A"], check=True)
+    subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x"], check=True)
 
 
 tmp = tempfile.mkdtemp(prefix="attach-")
@@ -70,11 +80,11 @@ try:
           and "quality/bin" not in read(os.path.join(root, "quality", "escapes-baseline.json")), out)
     config = json.load(open(os.path.join(root, "quality.json")))
     check("the languages are detected by file count, node_modules ignored", config["escapes"]["languages"] == ["python", "javascript", "typescript"], str(config.get("escapes")))
-    check("the agent's documents get ceilings with a little room, and the README none", {d["file"]: d["ceiling"] for d in config["doc_size"]} == {"CLAUDE.md": 250}, str(config.get("doc_size")))
-    check("the test tree is found and today's sleep count is the ceiling", config["hygiene"]["roots"] == ["tests"] and config["hygiene"]["habits"]["fixed sleeps"]["ceiling"] == 1, str(config.get("hygiene")))
+    check("the agent's documents get ceilings with a little room, and the README none", {d["file"]: d["ceiling"] for d in config["doc_size"]} == {"CLAUDE.md": 350}, str(config.get("doc_size")))
+    check("test hygiene is not written unless asked for", "hygiene" not in config and "hygiene" not in out.split("gates:")[1].splitlines()[0], out)
     check("the escapes baseline is written", os.path.isfile(os.path.join(root, "quality", "escapes-baseline.json")), out)
     check("duplication is attached with its density baseline", "duplication" in config and os.path.isfile(os.path.join(root, "quality", "duplication-baseline.json")), out)
-    check("without a coverage report, changed-line coverage is a note, not a gate", "changed_coverage" not in config and "tier 2" in out, out)
+    check("changed-line coverage is not written unless asked for", "changed_coverage" not in config and "coverage" not in out, out)
     check("tests are left out of duplication, and in escapes only a skipped test counts there",
           "*/tests/*" in config["duplication"].get("exclude", []) and "*.test.*" in config["escapes"].get("tests", []), str(config))
     if shutil.which("lizard"):
@@ -118,6 +128,8 @@ try:
     after = {p: read(os.path.join(root, p)) for p in before}
     check("attaching again changes nothing", code == 0 and before == after and "kept" in out, out)
     check("and the agent block is not appended twice", after["CLAUDE.md"].count("## Quality gates (cleat)") == 1)
+    check("the block asks for the least code and for tests of the logic added, once",
+          after["CLAUDE.md"].count("## The least code") == 1 and "Test the logic you add." in after["CLAUDE.md"], after["CLAUDE.md"][-600:])
     # a project that wrapped the hooks (a PATH prefix, an existence guard) has them wired all the same
     settings_path = os.path.join(root, ".claude", "settings.json")
     wrapped = json.load(open(settings_path))
@@ -205,6 +217,15 @@ try:
     check("and leaves an existing section exactly as it was", added["doc_size"][0]["ceiling"] == 999, str(added["doc_size"]))
     code, out = run("--into", root, "--add")
     check("--add with nothing missing changes nothing", code == 0 and "every gate attach would add is already there" in out, out)
+    code, out = run("--into", root, "--add", "--with", "test-hygiene")
+    asked = json.load(open(os.path.join(root, "quality.json")))
+    check("--with test-hygiene writes it: the test tree is found and today's sleep count is the ceiling",
+          code == 0 and "added: hygiene" in out and asked["hygiene"]["roots"] == ["tests"] and asked["hygiene"]["habits"]["fixed sleeps"]["ceiling"] == 1, out + str(asked.get("hygiene")))
+    code, out = run("--into", root, "--force", "--no-tests")
+    check("a --force that drops a gate the old config had says so, and how to ask for it again",
+          code == 0 and "hygiene" not in json.load(open(os.path.join(root, "quality.json"))) and "no longer run" in out and "--with test-hygiene" in out, out)
+    code, out = run("--into", root, "--refresh")
+    check("--refresh leaves the gates a project has as they are", code == 0 and "hygiene" not in json.load(open(os.path.join(root, "quality.json"))) and "no longer run" not in out, out)
     subprocess.run([sys.executable, os.path.join(root, "quality", "bin", "check-escapes.py"), "--write-baseline"], capture_output=True, cwd=root)
 
     write(os.path.join(root, "src", "app.py"), "import os\n\nx = os.getcwd()  # type: ignore\ny = 1  # noqa\n")
@@ -315,7 +336,7 @@ try:
     check("a package.json test script runs through the lockfile's manager", attach.test_command(found) == ("pnpm test", "pnpm"), str(attach.test_command(found)))
     write(os.path.join(found, "package.json"), json.dumps({"scripts": {"test": "echo \"Error: no test specified\" && exit 1"}}))
     write(os.path.join(found, "Cargo.toml"), "[package]\nname = \"x\"\n")
-    check("npm's placeholder script is no test command; Cargo.toml beside it is", attach.test_command(found) == ("cargo test", "cargo"), str(attach.test_command(found)))
+    check("npm's placeholder script is no test command; Cargo.toml beside it is", attach.test_command(found) == ("cargo test --no-fail-fast", "cargo"), str(attach.test_command(found)))
     check("a tree that says nothing about its tests gets none", attach.test_command(root) is None, str(attach.test_command(root)))
     if shutil.which("npm"):
         green = os.path.join(tmp, "green")
@@ -327,7 +348,7 @@ try:
         code, out = run("--into", green)
         green_config = json.load(open(os.path.join(green, "quality.json")))
         check("tests that pass today are attached as a commands entry",
-              code == 0 and green_config.get("commands") == [{"name": "tests", "run": "npm test", "needs": ["npm"]}] and "passed in" in out,
+              code == 0 and green_config.get("commands") == [{"name": "tests", "run": "npm test", "needs": ["npm"], "retries": 1}] and "passed in" in out,
               out + str(green_config.get("commands")))
         code, gout, gerr = gate(green, "--strict")
         check("and the gate is green on day one", code == 0 and "tests" in gout, gout + gerr)
@@ -345,19 +366,45 @@ try:
         subprocess.run(["git", "-C", skipped, "init", "-q"], check=True)
         code, out = run("--into", skipped, "--no-tests")
         check("--no-tests neither runs nor attaches them", code == 0 and "commands" not in json.load(open(os.path.join(skipped, "quality.json"))) and "--no-tests" in out, out)
+    if shutil.which("cargo"):
+        # a workspace red as a whole is attached with the members that pass alone; `cargo` is stood in for by a script
+        space = os.path.join(tmp, "space")
+        write(os.path.join(space, "Cargo.toml"), "[workspace]\nmembers = [\"api\", \"worker\"]\n")
+        fake = os.path.join(tmp, "fakebin", "cargo")
+        write(fake, "#!/bin/sh\ncase \"$*\" in\n  metadata*) echo '{\"packages\": [{\"name\": \"api\"}, {\"name\": \"worker\"}]}';;\n"
+                    "  *'-p worker'*) exit 101;;\n  *'-p api'*) exit 0;;\n  *) exit 101;;\nesac\n")
+        os.chmod(fake, 0o755)
+        subprocess.run(["git", "-C", space, "init", "-q"], check=True)
+        before = os.environ["PATH"]
+        os.environ["PATH"] = os.path.dirname(fake) + os.pathsep + before
+        try:
+            code, out = run("--into", space)
+        finally:
+            os.environ["PATH"] = before
+        commands = json.load(open(os.path.join(space, "quality.json"))).get("commands") or []
+        check("a Cargo workspace whose tests fail in one member is attached with the members that pass, and attach names the one left out",
+              code == 0 and [c["run"] for c in commands if c["name"] == "tests"] == ["cargo test --no-fail-fast -p api"]
+              and "fail today as a whole" in out and "worker" in out, out + str(commands))
     else:
         print("  skip  the tests gate end to end: npm is not installed")
 
     # ---- a checked-in build of the source is not production code: no gate reads it
     built = os.path.join(tmp, "built")
-    body = "export function f%d(a: number) {\n  if (a > %d) {\n    return a\n  }\n  return %d\n}\n"
+    body = "export function f%d(a: number) {\n  const b = a + %d\n  if (b > %d) {\n    return b\n  }\n  const c = b - a\n  return c + %d\n}\n"
     for n in range(6):
-        write(os.path.join(built, "src", "m%d.ts" % n), "import { x } from './x'\n" + body % (n, n, n))
-        write(os.path.join(built, "deno_dist", "m%d.ts" % n), "import { x } from './x.ts'\n" + body % (n, n, n))
-        write(os.path.join(built, "lib", "m%d.ts" % n), "import { x } from './x'\n" + body % (n, n, n))
+        write(os.path.join(built, "src", "m%d.ts" % n), "import { x } from './x'\n" + body % (n, n, n, n))
+        write(os.path.join(built, "deno_dist", "m%d.ts" % n), "import { x } from './x.ts'\n" + body % (n, n, n, n))
+        write(os.path.join(built, "lib", "m%d.ts" % n), "import { x } from './x'\n" + body % (n, n, n, n))
+    for n in range(3):   # files that only re-export: the build rewrites every line of them, and it is a copy all the same
+        write(os.path.join(built, "src", "index%d.ts" % n), "export * from './m%d'\n" % n)
+        write(os.path.join(built, "deno_dist", "index%d.ts" % n), "export * from './m%d.ts'\n" % n)
+        write(os.path.join(built, "lib", "index%d.ts" % n), "export * from './m%d'\n" % n)
     write(os.path.join(built, "lcov.info"), "TN:\nSF:src/m0.ts\nDA:1,1\nend_of_record\n")
     subprocess.run(["git", "-C", built, "init", "-q"], check=True)
-    code, out = run("--into", built, "--no-tests")
+    code, out = run("--into", built, "--no-tests", "--dry-run")
+    check("a coverage report lying in the tree does not attach changed-line coverage; the note says how to ask",
+          code == 0 and "changed_coverage" not in out.split("gates:")[1].splitlines()[0] and "--with changed-coverage" in out, out)
+    code, out = run("--into", built, "--no-tests", "--with", "changed-coverage")
     made = json.load(open(os.path.join(built, "quality.json")))
     check("a directory named as a build that mirrors another is left out of every gate that walks the tree",
           code == 0 and all("deno_dist" in made[k]["skip_dirs"] for k in ("escapes", "duplication", "exclusions")), json.dumps(made)[:600])
@@ -368,6 +415,144 @@ try:
           "lib" not in made["escapes"]["skip_dirs"] and "lib/ and src/ hold the same files" in out, out)
     check("which leaves no clone to accept on day one between the source and its build",
           not any("deno_dist" in json.dumps(e) for e in json.load(open(os.path.join(built, "quality", "duplication-baseline.json"))).get("entries", [])), "")
+
+    # ---- the project's own linter and formatter: wired when the project configures one and it runs, new findings only
+    check("a [tool.ruff.lint] table is lint, a [tool.ruff.format] table is format", attach.toml_tables("[project]\nname = 'x'\n[tool.ruff.lint]\nselect = ['F']\n[tool.ruff.format]\n", "tool.ruff").keys() == {"lint", "format"})
+    rules_of = {}
+    for name, files in (("neither", {"pyproject.toml": "[tool.black]\nline-length = 100\n[tool.flake8]\nselect = 'E'\n"}),
+                        ("format only", {"pyproject.toml": "[tool.ruff]\nline-length = 100\n[tool.ruff.format]\nquote-style = 'single'\n"}),
+                        ("bare config", {"pyproject.toml": "[tool.ruff]\nline-length = 100\n"}),
+                        ("legacy select", {"ruff.toml": "select = ['E', 'F']\n[format]\n"}),
+                        ("hooks", {".pre-commit-config.yaml": "repos:\n  - repo: x\n    hooks:\n      - id: ruff\n      - id: ruff-format\n"}),
+                        ("format hook", {".pre-commit-config.yaml": "repos:\n  - repo: x\n    hooks:\n      - id: ruff-format\n"})):
+        where = os.path.join(tmp, "rules", name.replace(" ", "-"))
+        for rel, text in files.items():
+            write(os.path.join(where, rel), text)
+        rules_of[name] = attach.ruff_rules(where)
+    check("what the project wrote decides: no ruff table is neither; a format table alone is format only; a ruff config that says nothing of format is lint; hooks count",
+          rules_of == {"neither": (False, False), "format only": (False, True), "bare config": (True, False), "legacy select": (True, True),
+                       "hooks": (True, True), "format hook": (False, True)}, str(rules_of))
+
+    stub_dir = stub_ruff(os.path.join(tmp, "stub-bin"))
+    bare_path = path_without("ruff")
+    without = dict(os.environ, PATH=bare_path)
+    with_ruff = dict(os.environ, PATH=stub_dir + os.pathsep + bare_path)
+    linted = os.path.join(tmp, "linted")
+    write(os.path.join(linted, "pyproject.toml"), "[tool.ruff.lint]\nselect = ['F']\n\n[tool.ruff.format]\n")
+    write(os.path.join(linted, "src", "a.py"), "import unused_a\nx=1\n")
+    subprocess.run(["git", "-C", linted, "init", "-q"], check=True)
+    commit(linted)
+    code, out = run("--into", linted, "--no-tests", env=without)
+    check("ruff configured but not installed: nothing is attached and nothing installed; the note says why",
+          code == 0 and "commands" not in json.load(open(os.path.join(linted, "quality.json"))) and "ruff is not installed here" in out, out)
+    code, out = run("--into", linted, "--add", "--no-project-rules", "--no-tests", env=with_ruff)
+    check("--no-project-rules: ruff configured and installed, and still no linter entry is written, with a note saying so",
+          code == 0 and "commands" not in json.load(open(os.path.join(linted, "quality.json"))) and "--no-project-rules: the project's own linter" in out, out)
+    before_add = read(os.path.join(linted, "quality.json"))
+    code, out = run("--into", linted, "--no-project-rules", env=with_ruff)
+    check("and a kept config gets no nudge to wire it", code == 0 and "no gate runs it" not in out, out)
+    code, out = run("--into", linted, "--refresh", "--no-tests", env=with_ruff)
+    check("an attached project is not changed by a later attach or --refresh: the linter no gate runs is a note naming --add",
+          code == 0 and read(os.path.join(linted, "quality.json")) == before_add and "no gate runs it" in out and "--add" in out, out)
+    code, out = run("--into", linted, "--add", "--dry-run", env=with_ruff)
+    check("--dry-run says it would attach the project's ruff, and writes nothing", code == 0 and "would attach the project's own ruff" in out and read(os.path.join(linted, "quality.json")) == before_add, out)
+    code, out = run("--into", linted, "--add", env=with_ruff)
+    wired = json.load(open(os.path.join(linted, "quality.json"))).get("commands")
+    check("--add wires the project's ruff lint and format as one commands entry, needing ruff on the PATH",
+          code == 0 and wired == [{"name": "project-rules", "run": "python3 quality/bin/project-rules.py ruff-check ruff-format", "needs": ["ruff"]}]
+          and "commands: project-rules" in out, out + str(wired))
+    code, out = run("--into", linted, "--add", env=with_ruff)
+    check("and a second --add does not wire it twice", code == 0 and len(json.load(open(os.path.join(linted, "quality.json")))["commands"]) == 1 and "already there" in out, out)
+    commit(linted)
+    code, gout, gerr = gate(linted, "--strict", env=with_ruff)
+    check("day one is green though the tree carries a lint finding and an unformatted file", code == 0 and "ok    project-rules" in gout, gout + gerr)
+    write(os.path.join(linted, "src", "a.py"), "import unused_a\nx=1\ny = 2\n")
+    code, gout, gerr = gate(linted, "--strict", env=with_ruff)
+    check("a change to a file that already broke both rules is not held to them", code == 0, gout + gerr)
+    # the study run of 2026-11-24: refused once for another gate, the fix leaves a file unformatted, and the agent stops again
+    agent_doc = read(os.path.join(linted, "CLAUDE.md"))
+    write(os.path.join(linted, "CLAUDE.md"), agent_doc + "word " * 400)
+    code, gout, gerr = gate(linted, "--hook", env=with_ruff)
+    first_block = code == 2 and "[doc-size]" in gerr and "[project-rules]" not in gerr
+    write(os.path.join(linted, "CLAUDE.md"), agent_doc)
+    write(os.path.join(linted, "src", "b.py"), "z=3\n")
+    code, gout, gerr = gate(linted, "--hook", env=with_ruff, stdin=json.dumps({"stop_hook_active": True}))
+    check("a stop already continuing from a refusal by another gate is refused again when the fix left a file unformatted",
+          first_block and code == 2 and "[project-rules]" in gerr and "not formatted  src/b.py" in gerr, gout + gerr)
+    write(os.path.join(linted, "src", "a.py"), "import unused_a\nx=1\ny = 2\nimport unused_b\n")
+    write(os.path.join(linted, "quality", "tests", "mine.py"), "import unused_c\nq=1\n")
+    code, gout, gerr = gate(linted, "--hook", env=with_ruff)
+    check("a finding the change adds fails the Stop hook, named by file, line and rule; a new file must be formatted; quality/ is not the project's code",
+          code == 2 and "[project-rules]" in gerr and "new lint       src/a.py:1  F401" in gerr and "not formatted  src/b.py" in gerr
+          and "2 place(s)" in gerr and "mine.py" not in gerr, gout + gerr)
+    code, gout, gerr = gate(linted, "--skip-missing-tools", env=without)
+    check("where ruff is not installed --skip-missing-tools reports the gate as skipped", code == 0 and "skip  project-rules (ruff not installed)" in gout, gout + gerr)
+    code, gout, gerr = gate(linted, env=without)
+    check("and without that flag a gate that cannot run ruff fails saying so, it does not pass", code == 1 and "ruff is not installed" in gout, gout + gerr)
+    code, gout, gerr = gate(linted, env=dict(with_ruff, STUB_RUFF_BROKEN="1"))
+    check("a ruff that cannot finish is a failure too", code == 1 and "were not judged" in gout, gout + gerr)
+    os.rename(os.path.join(linted, "src", "a.py"), os.path.join(linted, "src", "moved.py"))
+    os.remove(os.path.join(linted, "src", "b.py"))
+    write(os.path.join(linted, "src", "moved.py"), "import unused_a\nx=1\ny = 2\n")
+    code, gout, gerr = gate(linted, env=with_ruff)
+    check("a file that moved is compared with the file it was", code == 0, gout + gerr)
+    code, out = run("--into", linted, "--ci", env=with_ruff)
+    check("--ci puts ruff on the runner beside the gate that needs it", code == 0 and "ruff" in read(os.path.join(linted, ".github", "workflows", "cleat.yml")), out)
+
+    in_venv = os.path.join(tmp, "in-venv")
+    write(os.path.join(in_venv, "ruff.toml"), "[lint]\nselect = ['F']\n")
+    write(os.path.join(in_venv, "app.py"), "x = 1\n")
+    stub_ruff(os.path.join(in_venv, ".venv", "bin"))
+    subprocess.run(["git", "-C", in_venv, "init", "-q"], check=True)
+    code, out = run("--into", in_venv, "--no-tests", env=without)
+    check("a ruff in the project's own .venv is the one used, lint alone where no format is configured, in a repository with no commit yet",
+          code == 0 and json.load(open(os.path.join(in_venv, "quality.json"))).get("commands") == [{"name": "project-rules", "run": "python3 quality/bin/project-rules.py ruff-check"}], out)
+    write(os.path.join(in_venv, "app.py"), "x = 1\nimport unused_d\n")
+    code, gout, gerr = gate(in_venv, env=without)
+    check("and its gate fails on new lint", code == 1 and "app.py:2  F401" in gout and ".venv/bin/ruff check FILE" in gout, gout + gerr)
+
+    unlinted = os.path.join(tmp, "unlinted")
+    write(os.path.join(unlinted, "app.py"), "import unused_e\n")
+    write(os.path.join(unlinted, "pyproject.toml"), "[project]\nname = 'x'\n[tool.black]\nline-length = 100\n")
+    write(os.path.join(unlinted, "package.json"), json.dumps({"scripts": {"lint": "touch ran-lint"}}))
+    subprocess.run(["git", "-C", unlinted, "init", "-q"], check=True)
+    code, out = run("--into", unlinted, "--no-tests", env=with_ruff)
+    check("a project that configures no ruff gets no ruff, installed or not",
+          code == 0 and "commands" not in json.load(open(os.path.join(unlinted, "quality.json"))) and "ruff" not in out, out)
+    check("a package.json lint script is not run by attach: a note with the entry to add, no gate",
+          not os.path.exists(os.path.join(unlinted, "ran-lint")) and "`lint` script" in out and '"run": "npm run lint"' in out, out)
+
+    broken = os.path.join(tmp, "broken-ruff")
+    write(os.path.join(broken, "ruff.toml"), "[lint]\n")
+    write(os.path.join(broken, "app.py"), "x = 1\n")
+    subprocess.run(["git", "-C", broken, "init", "-q"], check=True)
+    code, out = run("--into", broken, "--no-tests", env=dict(with_ruff, STUB_RUFF_BROKEN="1"))
+    check("a ruff that cannot judge a file on the day of attach is not wired in",
+          code == 0 and "commands" not in json.load(open(os.path.join(broken, "quality.json"))) and "could not judge a file" in out, out)
+
+    if shutil.which("cargo") and subprocess.run(["cargo", "fmt", "--version"], capture_output=True).returncode == 0:
+        crate = os.path.join(tmp, "crate")
+        write(os.path.join(crate, "Cargo.toml"), "[package]\nname = \"crate-x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+        write(os.path.join(crate, "src", "main.rs"), "fn main() {}\n")
+        subprocess.run(["git", "-C", crate, "init", "-q"], check=True)
+        code, out = run("--into", crate, "--no-tests")
+        check("a crate with no rustfmt.toml gets no format gate", code == 0 and "commands" not in json.load(open(os.path.join(crate, "quality.json"))), out)
+        write(os.path.join(crate, "rustfmt.toml"), "max_width = 100\n")
+        code, out = run("--into", crate, "--no-tests", "--add")
+        check("a rustfmt.toml alone attaches nothing: the note says how to ask for the gate",
+              code == 0 and "commands" not in json.load(open(os.path.join(crate, "quality.json"))) and "--with rust-format" in out, out)
+        code, out = run("--into", crate, "--no-tests", "--add", "--with", "rust-format")
+        check("--with rust-format: a crate that keeps a rustfmt.toml and passes it today gets cargo fmt --check as a gate, and attach leaves no file of cargo's behind",
+              code == 0 and json.load(open(os.path.join(crate, "quality.json"))).get("commands") == [{"name": "rust-format", "run": "cargo fmt --all --check", "needs": ["cargo"]}]
+              and not os.path.exists(os.path.join(crate, "Cargo.lock")) and not os.path.exists(os.path.join(crate, "target")), out)
+        write(os.path.join(crate, "src", "main.rs"), "fn main() {    let _x   =  1; }\n")
+        code, gout, gerr = gate(crate)
+        check("and a change that breaks the formatting fails it", code == 1 and "FAIL  rust-format" in gout, gout + gerr)
+        code, out = run("--into", crate, "--no-tests", "--force", "--with", "rust-format")
+        check("a crate not formatted on the day of attach gets a note, not a gate that is red from the start",
+              code == 0 and "commands" not in json.load(open(os.path.join(crate, "quality.json"))) and "does not pass today" in out, out)
+    else:
+        print("  skip  the rustfmt gate end to end: cargo fmt is not installed")
 
     code, out = run("--into", os.path.join(tmp, "missing"))
     check("a directory that does not exist is refused", code == 2, out)

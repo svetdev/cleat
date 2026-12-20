@@ -7,7 +7,8 @@ with a status row per gate; a failing gate is reported with its output and the
 run exits 1; --gate runs one; an unknown --gate is refused naming the
 configured ones; --hook sends the failures to stderr and exits 2 (what an
 agent's Stop hook hands back) once per distinct failure set, and a later stop
-that would re-send the identical report gets one line and exit 0; --guard
+that would re-send the identical report gets one line and exit 0, the memory
+being each session's own, so a new session on a red tree is shown it; --guard
 refuses a PreToolUse event that writes a
 baseline, edits quality.json or the gates, and allows running a gate, reading
 the config, or a malformed event; --summary reports the debt each baseline
@@ -98,6 +99,57 @@ try:
     check("and forgets the report, so the failure is news again", not os.path.exists(state), state)
     code, out, err = run("--config", config, "--hook")
     check("which the next failing stop shows: the whole report, exit 2", code == 2 and "src/a.py:1  noqa" in err, err)
+
+    # ---- the memory is per session: a report one session was shown is news to the next
+    def stop(session=None, active=False, event=None):
+        said = {"hook_event_name": "Stop", "stop_hook_active": active}
+        if session is not None:
+            said["session_id"] = session
+        return run("--config", config, "--hook", stdin=json.dumps(said if event is None else event))
+    code, out, err = stop("sess-A")
+    check("a session's first stop on a tree left red is blocked with the whole report, though that report already blocked a stop",
+          code == 2 and "src/a.py:1  noqa" in err and "fix what each names" in err, err)
+    code, out, err = stop("sess-A", active=True)
+    check("the same session's next stop carrying it is one line, as before", code == 0 and "same report as the last blocked stop" in err and "src/a.py:1" not in err, err)
+    code, out, err = stop("sess-A")
+    check("also on a later turn of that session", code == 0 and len(err.strip().splitlines()) == 1, err)
+    code, out, err = stop("sess-B")
+    check("a new session on the same red tree is blocked once and shown the full report: it never saw it",
+          code == 2 and "[escapes]" in err and "src/a.py:1  noqa" in err and "fix what each names" in err, err)
+    code, out, err = stop("sess-B", active=True)
+    check("and only once: its next stop is the one line", code == 0 and "same report as the last blocked stop" in err, err)
+    code, out, err = stop("sess-A")
+    check("which does not make the first session's memory stale", code == 0 and "not blocking again" in err, err)
+    code, out, err = stop()
+    check("an event with no session id reads the memory callers without one share, as before: one line",
+          code == 0 and "same report as the last blocked stop" in err, err)
+    for odd in ({"session_id": 7}, {"session_id": ""}, {"session_id": None}, ["not", "an", "object"]):
+        code, out, err = stop(event=odd)
+        check("a session id that is not a non-empty string (%r) is no session id" % (odd,), code == 0 and "not blocking again" in err, err)
+    check("the memory holds a digest of the session, not its id", "sess-A" not in open(state).read(), open(state).read())
+    codes = []
+    for n in range(6):   # sess-B has one block behind it; a report changing at every stop of its continuation
+        write(os.path.join(tmp, "src", "c%d.py" % n), ESCAPE)
+        codes.append(stop("sess-B", active=True)[0])
+    check("the five-in-a-row bound is each session's own", codes == [2, 2, 2, 2, 0, 0], str(codes))
+    code, out, err = stop("sess-C", active=True)
+    check("a session the hook has not blocked yet is not held to another's count", code == 2 and "src/c5.py:1  noqa" in err, err)
+    for n in range(6):
+        os.remove(os.path.join(tmp, "src", "c%d.py" % n))
+    codes = [stop("loop-%d" % n)[0] for n in range(18)]   # a harness starting a new session at every stop
+    check("every new session is blocked once", codes == [2] * 18, str(codes))
+    remembered = open(state).read().splitlines()
+    check("and the memory is bounded: the sixteen most recent sessions, one line each", len(remembered) == 16, str(len(remembered)))
+    check("nothing else is left beside it", os.listdir(os.path.dirname(state)) == ["hook-last-report"], str(os.listdir(os.path.dirname(state))))
+    check("a remembered session still gets its one line", stop("loop-17")[0] == 0 and stop("loop-2")[0] == 0)
+    check("one dropped from the memory is shown the report once more, the safe direction", stop("loop-0")[0] == 2 and stop("loop-0")[0] == 0)
+    write(state, "%s\n3\n" % ("0" * 64))   # the file as cleat wrote it before sessions
+    code, out, err = stop()
+    check("a memory file in the earlier layout is nothing remembered: the report is sent, not an error", code == 2 and "src/a.py:1  noqa" in err, err)
+    code, out, err = run("--config", config, "--hook", "--gate", "doc-size")
+    check("green forgets every session's report", code == 0 and not os.path.exists(state), err)
+    code, out, err = stop("sess-A")
+    check("so the session that was shown it is shown it again when it fails anew", code == 2 and "src/a.py:1  noqa" in err, err)
 
     # ---- the event log: every hook and guard firing is one JSON line; --stats reads them back
     events_path = os.path.join(tmp, "quality", ".events.jsonl")
@@ -245,6 +297,50 @@ try:
     write(config, json.dumps({"commands": [{"name": "odd", "run": "true", "timeout": "soon"}]}))
     code, out, err = run("--config", config)
     check("a timeout that is not a number of seconds is refused", code == 2 and '"timeout"' in err, err)
+    # ---- "retries": a suite with a test that fails only sometimes is run again before it is called red
+    flaky = "test -f seen.once && exit 0; touch seen.once; echo first run failed; exit 1"
+    write(config, json.dumps({"commands": [{"name": "flaky", "run": flaky, "retries": 1}]}))
+    code, out, err = run("--config", config)
+    check("a command with retries that fails and then passes is a pass, and says it took a second run",
+          code == 0 and "ok    flaky" in out and "passed when run again (run 2)" in out, out + err)
+    os.remove(os.path.join(tmp, "seen.once"))
+    write(config, json.dumps({"commands": [{"name": "flaky", "run": flaky}]}))
+    code, out, err = run("--config", config)
+    check("without retries the first failure stands", code == 1 and "FAIL  flaky" in out and "first run failed" in out, out + err)
+    os.remove(os.path.join(tmp, "seen.once"))
+    write(config, json.dumps({"commands": [{"name": "red", "run": "echo n >> runs.log; exit 1", "retries": 2}]}))
+    code, out, err = run("--config", config)
+    check("a command that fails every time is run once and then as often as its retries, and fails",
+          code == 1 and open(os.path.join(tmp, "runs.log")).read().count("n") == 3, out + err)
+    write(config, json.dumps({"commands": [{"name": "odd", "run": "true", "retries": 9}]}))
+    code, out, err = run("--config", config)
+    check("retries outside 0 to 3 are refused", code == 2 and '"retries"' in err, err)
+    write(config, json.dumps({"commands": [{"name": "hangs", "run": "echo n >> hung.log; sleep 30", "timeout": 1, "retries": 3}]}))
+    began = time.time()
+    code, out, err = run("--config", config)
+    check("a command stopped at its timeout is not run again, whatever its retries",
+          code == 1 and open(os.path.join(tmp, "hung.log")).read().count("n") == 1 and time.time() - began < 15, out + err)
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gate_module", SCRIPT); gate_module = importlib.util.module_from_spec(spec); spec.loader.exec_module(gate_module)
+    marks = ["✖ rooms keep their buffer (1.2ms)", "  ✕ adds a room", " × src/a.test.ts > adds", "AssertionError [ERR_ASSERTION]: 1 !== 2", "ℹ fail 29",
+             "TypeError: x is not a function", "--- FAIL: TestAdd (0.00s)", "test a::b ... FAILED", "not ok 3 - adds", "2 failed, 10 passed"]
+    missed = [m for m in marks if not gate_module.FAILURE_LINE_RE.search(m)]
+    check("the lines kept from a long report are the failure marks of node, jest, vitest, go, cargo, TAP and pytest", not missed, str(missed))
+    quiet = [m for m in ("✔ rooms keep their buffer (1.2ms)", "test a::b ... ok", "ok 3 - adds", "PASS src/a.test.ts", "ℹ pass 567")
+             if gate_module.FAILURE_LINE_RE.search(m)]
+    check("and not the lines of tests that passed", not quiet, str(quiet))
+    # ---- a failing command's output is trimmed for the agent, and only for the agent
+    noisy = "i=0; while [ $i -lt 3000 ]; do echo \"test case_$i ... ok\"; i=$((i+1)); done; echo \"test broken_one ... FAILED\"; " \
+            "echo \"  left: 1\"; i=0; while [ $i -lt 600 ]; do echo \"test later_$i ... ok\"; i=$((i+1)); done; echo \"error: 1 target failed\"; exit 1"
+    write(config, json.dumps({"commands": [{"name": "noisy", "run": noisy}]}))
+    code, out, err = run("--config", config, "--hook", stdin=json.dumps({"stop_hook_active": False, "session_id": "trim"}))
+    check("--hook hands a long failing output over trimmed: the failure named far from the end, the end, and how to read the rest",
+          code == 2 and len(err) < 13000 and "broken_one ... FAILED" in err and "left: 1" in err and "error: 1 target failed" in err
+          and "3603 lines of output" in err and "case_17 " not in err, "%d characters\n%s" % (len(err), err[:600]))
+    check("while the run's own log keeps all of it", "case_17 " in out, out[:300])
+    write(config, json.dumps({"commands": [{"name": "short", "run": "echo only this; exit 1"}]}))
+    code, out, err = run("--config", config, "--hook", stdin=json.dumps({"stop_hook_active": False, "session_id": "trim2"}))
+    check("a short failing output is handed over whole", code == 2 and "only this" in err and "lines of output" not in err, err)
     write(config, json.dumps({"commands": [{"name": "nameless"}]}))
     code, out, err = run("--config", config)
     check("an entry without run is refused", code == 2 and '"run"' in err, err)

@@ -3,7 +3,8 @@
 
 Each tree under quality/tests/fixtures/<language>/ carries a file with a
 known set of escape sites, decoys included (a word containing "any", a bang
-inside a string, a comment that is still a site because escapes live in
+inside a string or one that negates, an `as` that renames an import, a Rust
+doc example, a comment that is still a site because escapes live in
 comments), and one `branchy` function of cyclomatic 5. The escapes gate must
 find exactly the expected kinds, and — when lizard is installed — the
 complexity reader must report branchy at cyclomatic 5 for every language it
@@ -29,9 +30,9 @@ suite = Suite("test-conformance"); check = suite.check
 # language → (expected escape kinds with counts, lizard -l name or None)
 EXPECTED = {
     "python": ({"noqa": 1, "type ignore": 2, "bare except": 1}, "python"),
-    "typescript": ({"any": 2, "ts-ignore": 1, "non-null assertion": 1, "eslint-disable": 1, "skipped test": 1}, "typescript"),
+    "typescript": ({"any": 2, "double assertion": 2, "ts-ignore": 1, "non-null assertion": 6, "eslint-disable": 1, "skipped test": 1}, "typescript"),
     "swift": ({"force try": 1, "force cast": 1, "force unwrap": 1, "swiftlint:disable": 1, "unchecked Sendable": 1}, "swift"),
-    "rust": ({"allow": 1, "unwrap": 1, "expect": 1, "unsafe": 1, "todo": 1, "skipped test": 1}, "rust"),
+    "rust": ({"allow": 3, "unwrap": 1, "expect": 1, "unsafe": 1, "todo": 1, "skipped test": 1}, "rust"),
     "go": ({"nolint": 1, "skipped test": 1}, "go"),
     "kotlin": ({"suppress": 1, "not-null assertion": 1, "skipped test": 1}, "kotlin"),
     "java": ({"suppress warnings": 1, "skipped test": 1}, "java"),
@@ -39,7 +40,7 @@ EXPECTED = {
     "shell": ({"errors ignored": 2, "shellcheck disable": 1}, None),
 }
 
-tmp = tempfile.mkdtemp(prefix="conformance-")
+tmp = os.path.realpath(tempfile.mkdtemp(prefix="conformance-"))   # the fixtures are reached by `..` from here: not through a link
 try:
     for language, (expected, lizard_name) in EXPECTED.items():
         config = os.path.join(tmp, language + ".json")
