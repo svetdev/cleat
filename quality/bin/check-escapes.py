@@ -45,6 +45,7 @@ Everything that names the project is the `escapes` section of quality.json:
 """
 
 import argparse
+import difflib
 import os
 import sys
 
@@ -58,6 +59,7 @@ SECTION = "escapes"
 
 LANGUAGES = languages.LANGUAGES   # the table lives in extractors/languages.py; every gate with a `languages` list reads it
 
+EDITED_LINE = 0.8   # how much of a line's shape must survive for it to be the same line, edited
 DEFAULT_SKIP_DIRS = patterns.DEFAULT_SKIP_DIRS   # the walker prunes these; the name stays for callers
 
 
@@ -82,7 +84,7 @@ def _test_code(repo_root, skip_rust_tests, tests):
         return text.startswith(RUST_DOC) or patterns.in_ranges(ranges[rel], line)
 
     def named(rel, kind):
-        return kind != TEST_ESCAPE and bool(tests) and patterns.excluded(os.path.join(repo_root, rel), tests)
+        return kind != TEST_ESCAPE and bool(tests) and patterns.excluded(rel, tests)
 
     return lambda rel, line, text, kind: named(rel, kind) or inline(rel, line, text)
 
@@ -96,6 +98,16 @@ def _collect(seen, paths, regexes, repo_root, in_tests, skipped):
             _record(seen, *site)
 
 
+def _specs(names):
+    """The pattern sets `names` stand for, each once: an alias (`javascript`) names
+    a set another name may already have listed, and its files are read one time."""
+    specs = []
+    for name in names:
+        if language(name) not in specs:
+            specs.append(language(name))
+    return specs
+
+
 def findings(section, config):
     """Every escape site under the configured roots, one Finding per (file, line text),
     with how many times that line carries it."""
@@ -103,13 +115,13 @@ def findings(section, config):
     skip = set(section.get("skip_dirs", []))
     exclude = section.get("exclude", [])
     in_tests = _test_code(config.root, section.get("skip_rust_tests", True), section.get("tests", []))
-    languages = [language(name) for name in section.get("languages", [])]
+    languages = _specs(section.get("languages", []))
     seen, skipped = {}, [0]
     for spec in languages:
-        _collect(seen, patterns.files(roots, spec["suffixes"], skip, exclude), spec["patterns"], config.root, in_tests, skipped)
+        _collect(seen, patterns.files(roots, spec["suffixes"], skip, exclude, config.root), spec["patterns"], config.root, in_tests, skipped)
     if section.get("patterns"):
         suffixes = sorted({s for spec in languages for s in spec["suffixes"]}) or [""]
-        _collect(seen, patterns.files(roots, suffixes, skip, exclude), section["patterns"], config.root, in_tests, skipped)
+        _collect(seen, patterns.files(roots, suffixes, skip, exclude, config.root), section["patterns"], config.root, in_tests, skipped)
     out = [ratchet.Finding(rel, line, text, {"escape": kind, "count": count})
            for (rel, text), (line, kind, count) in seen.items()]
     out.sort(key=lambda f: (f.file, f.line))
@@ -126,8 +138,13 @@ def _record(seen, rel, line, text, kind):
 
 
 def same_site(finding, entry):
-    """One escape under another spelling: the same kind, on a line of the same shape."""
-    return entry.get("escape") == finding.values.get("escape") and ratchet.shape(entry["text"]) == ratchet.shape(finding.text)
+    """One escape under another spelling: the same kind, on a line of the same shape or
+    one edited from it (most of the line kept), so changing a line that carries an
+    accepted escape does not make the escape new."""
+    if entry.get("escape") != finding.values.get("escape"):
+        return False
+    was, now = ratchet.shape(entry["text"]), ratchet.shape(finding.text)
+    return was == now or difflib.SequenceMatcher(None, was, now).ratio() >= EDITED_LINE
 
 
 def list_languages():

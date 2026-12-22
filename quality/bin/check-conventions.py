@@ -58,7 +58,7 @@ def sites_of(rule, config):
                        % (config.file, rule.get("name")))
     roots = config.paths(rule.get("roots", ["."]))
     skip = set(rule.get("skip_dirs", []))
-    files = patterns.files(roots, suffixes_for(rule), skip, rule.get("exclude", []))
+    files = patterns.files(roots, suffixes_for(rule), skip, rule.get("exclude", []), config.root)
     return [(rel, line, text) for rel, line, text, _ in patterns.sites(files, {rule["name"]: rule["pattern"]}, config.root)]
 
 

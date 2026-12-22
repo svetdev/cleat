@@ -134,11 +134,11 @@ try:
     write(py, py_text + "q = 1  # no" + "qa: new\n")
     os.remove(ts)
     code, out = run(config, "--tighten")
-    check("--tighten beside a new site drops what is stale, accepts nothing, and still exits 1",
-          code == 1 and "still fail" in out and not [e for e in json.load(open(os.path.join(tmp, "escapes-baseline.json")))["entries"] if e["file"] == "web/thing.ts"]
+    check("--tighten beside a new site keeps what is stale until the run is clean, accepts nothing, and still exits 1",
+          code == 1 and "still fail" in out and [e for e in json.load(open(os.path.join(tmp, "escapes-baseline.json")))["entries"] if e["file"] == "web/thing.ts"]
           and not [e for e in json.load(open(os.path.join(tmp, "escapes-baseline.json")))["entries"] if "qa: new" in e["text"]], out)
     code, out = run(config)
-    check("and the new site fails on the next run, with nothing left to tighten", code == 1 and ("q = 1  # no" + "qa: new") in out and "--tighten" not in out, out)
+    check("and the new site fails on the next run", code == 1 and ("q = 1  # no" + "qa: new") in out, out)
     write(ts, ts_text)
     write(py, py_text)
     subprocess.run([sys.executable, SCRIPT, "--config", config, "--write-baseline"], capture_output=True)
@@ -214,6 +214,43 @@ try:
 
     code, out = run(config, "--list-languages")
     check("--list-languages prints every built-in set", code == 0 and "swift" in out and "force unwrap" in out, out)
+
+    both = os.path.join(tmp, "quality-both.json")
+    write(both, json.dumps({"escapes": {"roots": ["web"], "languages": ["typescript", "javascript"], "baseline": "none.json"}}))
+    code, out = run(both)
+    check("a language and its alias listed together read each file once", "web/thing.ts:1  any" in out and " x2" not in out, out)
+
+    under = os.path.join(tmp, "tests", "project")   # a project kept below a directory named like its own test trees
+    write(os.path.join(under, "src", "thing.py"), "y = 1  # no" + "qa\n")
+    write(os.path.join(under, "tests", "test_thing.py"), "y = 1  # no" + "qa\n")
+    write(os.path.join(under, "quality.json"), json.dumps({"escapes": {"roots": ["."], "languages": ["python"], "baseline": "none.json",
+                                                                       "exclude": ["*/tests/*"]}}))
+    code, out = run(os.path.join(under, "quality.json"))
+    check("a directory above the project does not decide what is left out", "src/thing.py:1  noqa" in out, out)
+    check("and the project's own top-level directory still matches the glob", "test_thing.py" not in out, out)
+
+    edited = os.path.join(tmp, "edited")   # a change edits a line that carries an accepted escape
+    held = os.path.join(edited, "src", "view.py")
+    first = "class View(Base, Mixin):  # type: " + "ignore[misc]\n    pass\n"
+    write(held, first)
+    write(os.path.join(edited, "quality.json"), json.dumps({"escapes": {"roots": ["."], "languages": ["python"], "baseline": "escapes-baseline.json"}}))
+    run(os.path.join(edited, "quality.json"), "--write-baseline")
+    write(held, first.replace("Mixin)", "Mixin, Stream)"))
+    code, out = run(os.path.join(edited, "quality.json"), "--tighten", "--quiet")
+    check("an accepted escape on a line the change edited is the same escape, not a new one", code == 0, out)
+    write(held, first + "x = compute(1, 2) or other(3)  # type: " + "ignore\n")
+    write(os.path.join(edited, "src", "gone.py"), "y = 1  # no" + "qa\n")
+    run(os.path.join(edited, "quality.json"), "--write-baseline")
+    os.remove(os.path.join(edited, "src", "gone.py"))
+    write(held, first + "x = compute(1, 2) or other(3)  # type: " + "ignore\nz = 2  # no" + "qa\n")
+    code, out = run(os.path.join(edited, "quality.json"), "--tighten", "--quiet")
+    kept = open(os.path.join(edited, "escapes-baseline.json")).read()
+    check("a new escape fails, and while it does a tighten drops no entry that matched nothing", code == 1 and "gone.py" in kept, out + kept)
+    os.remove(held)
+    write(held, first + "x = compute(1, 2) or other(3)  # type: " + "ignore\n")
+    write(os.path.join(edited, "src", "gone.py"), "y = 1  # no" + "qa\n")
+    code, out = run(os.path.join(edited, "quality.json"), "--tighten", "--quiet")
+    check("so undoing the change is green again", code == 0, out)
 
     repo = os.path.dirname(os.path.dirname(HERE))
     real = os.path.join(repo, "quality.json")

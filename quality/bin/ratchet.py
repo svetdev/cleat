@@ -174,9 +174,11 @@ def _never_raised(finding, entry, metrics):
 def tightened(verdict):
     """The entries a tighten writes: every held or improved finding at today's values (a
     ratcheted value never above the one recorded), a worsened entry as it was, a stale
-    entry dropped, a new finding left out."""
+    entry dropped, a new finding left out. While anything is new, stale entries stay."""
     kept = [_never_raised(f, e, verdict.metrics) for f, e in verdict.held + verdict.improved + verdict.changed]
     kept += [e for _, e in verdict.worsened]
+    if verdict.new:   # a site may be on its way back: dropped now, undoing the change could never be green again
+        kept += list(verdict.stale)
     return sorted(kept, key=lambda e: (e.get("file", ""), e.get("line", 0), e.get("text", "")))
 
 
@@ -191,7 +193,7 @@ def outside(entries, files):
 
 def _tighten(path, verdict, provenance, noun, untouched=(), quiet=False):
     """`--tighten`: rewrite the baseline to no more than the code has — stale entries
-    dropped, improved values lowered, nothing added, nothing raised. `untouched` are the
+    dropped (kept while anything is new), improved values lowered, nothing added, nothing raised. `untouched` are the
     entries a `--only` scope left alone, written back as they are. A baseline already
     exact is left as it is. Prints what changed (unless `quiet`: the Stop hook, whose
     report must not differ from one stop to the next for a write it already made); the
@@ -200,8 +202,9 @@ def _tighten(path, verdict, provenance, noun, untouched=(), quiet=False):
         entries = tightened(verdict) + list(untouched)
         write_entries(path, entries, provenance)
         if not quiet:
+            dropped = 0 if verdict.new else len(verdict.stale)
             print("baseline tightened: %d stale entr%s dropped, %d lowered — it records %d %s"
-                  % (len(verdict.stale), "y" if len(verdict.stale) == 1 else "ies", len(verdict.improved), len(entries), noun))
+                  % (dropped, "y" if dropped == 1 else "ies", len(verdict.improved), len(entries), noun))
     if verdict.failed:
         if not quiet:
             print("%d new and %d worse still fail: fix the code, or a person accepts them with --write-baseline."

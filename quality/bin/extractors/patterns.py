@@ -34,22 +34,25 @@ def walk(roots, skip_dirs=()):
             yield dirpath, sorted(filenames)
 
 
-def files(roots, suffixes, skip_dirs=(), exclude=()):
+def files(roots, suffixes, skip_dirs=(), exclude=(), base=None):
     """Every file under `roots` ending in one of `suffixes`, in walk order, skipping
     directories named in `skip_dirs` wherever they appear and files whose name or
-    path matches an `exclude` glob (`*.test.ts`, `*/fixtures/*`)."""
+    path matches an `exclude` glob (`*.test.ts`, `*/fixtures/*`). With `base`, the
+    path a glob is held against is the one below `base`, so a directory above the
+    project never decides what is read."""
     suffixes = tuple(suffixes)
     for dirpath, filenames in walk(roots, skip_dirs):
         for name in filenames:
             path = os.path.join(dirpath, name)
-            if name.endswith(suffixes) and not excluded(path, exclude):
+            if name.endswith(suffixes) and not excluded(os.path.relpath(path, base) if base else path, exclude):
                 yield path
 
 
 def excluded(path, globs):
-    """Whether `path` — by its name, or as a whole — matches one of `globs`."""
-    name = os.path.basename(path)
-    return any(fnmatch.fnmatch(name, g) or fnmatch.fnmatch(path, g) for g in globs)
+    """Whether `path` — by its name, or as a whole — matches one of `globs`. A
+    relative path is also tried as `./path`, so `*/tests/*` holds at the top too."""
+    spellings = (os.path.basename(path), path) + (() if os.path.isabs(path) else ("./" + path,))
+    return any(fnmatch.fnmatch(spelling, g) for g in globs for spelling in spellings)
 
 
 def sites(paths, patterns, repo_root, prepare=None):

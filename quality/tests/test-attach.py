@@ -404,6 +404,15 @@ try:
     code, out = run("--into", built, "--no-tests", "--dry-run")
     check("a coverage report lying in the tree does not attach changed-line coverage; the note says how to ask",
           code == 0 and "changed_coverage" not in out.split("gates:")[1].splitlines()[0] and "--with changed-coverage" in out, out)
+    fresh = os.path.join(tmp, "fresh-baselines")
+    write(os.path.join(fresh, "pyproject.toml"), "[project]\nname = 'fresh'\n")
+    write(os.path.join(fresh, "src", "hand.py"), "def f():\n    return 1  # no" + "qa\n")
+    write(os.path.join(fresh, "src", "made.py"), "# @gener" + "ated by a tool\nimport os  # no" + "qa\n")
+    subprocess.run(["git", "-C", fresh, "init", "-q"], check=True)
+    code, out = run("--into", fresh, "--no-tests")
+    strict = gate(fresh, "--strict")
+    check("the baselines attach writes match the tree exactly: a generated file's sites are not recorded and then left unread",
+          code == 0 and strict[0] == 0 and "matched nothing" not in strict[1], out + strict[1] + strict[2])
     code, out = run("--into", built, "--no-tests", "--with", "changed-coverage")
     made = json.load(open(os.path.join(built, "quality.json")))
     check("a directory named as a build that mirrors another is left out of every gate that walks the tree",

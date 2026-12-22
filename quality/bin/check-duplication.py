@@ -80,7 +80,7 @@ def sources(section, config):
     if not suffixes:
         raise KeyError("%s: \"%s\" names no \"languages\" and no \"suffixes\" — nothing to read" % (config.file, SECTION))
     made = census.accepted(config)
-    return [p for p in patterns.files(roots, suffixes, skip, section.get("exclude", [])) if os.path.relpath(p, config.root) not in made]
+    return [p for p in patterns.files(roots, suffixes, skip, section.get("exclude", []), config.root) if os.path.relpath(p, config.root) not in made]
 
 
 def clones_for(section, config, paths):

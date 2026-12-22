@@ -1126,8 +1126,10 @@ def owner_handle(root):
 def write_baselines(plan, config, dry_run, only=None):
     """Run each baselined gate's --write-baseline, so day one is green — for every
     baselined section in `config`, or only those named in `only`."""
-    baselined = (("escapes", "check-escapes.py"), ("duplication", "check-duplication.py"),
-                 ("exclusions", "check-exclusions.py"), ("complexity", "check-complexity.py"))
+    # exclusions first: once that baseline names the generated files, no gate reads
+    # them, and a baseline written before it would hold entries that match nothing
+    baselined = (("exclusions", "check-exclusions.py"), ("escapes", "check-escapes.py"),
+                 ("duplication", "check-duplication.py"), ("complexity", "check-complexity.py"))
     for section, script in baselined:
         if section not in config or (only is not None and section not in only):
             continue

@@ -43,7 +43,10 @@ check("a ratcheted value that fell is improved", [f.file for f, _ in v.improved]
 tight = {e["file"]: e for e in ratchet.tightened(v)}
 check("a tighten keeps held and improved entries at today's values", tight["e.py"]["cc"] == 9 and tight["d.py"]["cc"] == 9, str(tight))
 check("keeps a worsened entry at the value it had, never raised", tight["b.py"]["cc"] == 9 and tight["c.py"]["lines"] == 61, str(tight))
-check("drops a stale entry and adds no new finding", "g.py" not in tight and "a.py" not in tight, str(tight))
+check("adds no new finding, and keeps a stale entry while one is new", "g.py" in tight and "a.py" not in tight, str(tight))
+v.new = []
+check("drops a stale entry once nothing is new", "g.py" not in {e["file"] for e in ratchet.tightened(v)})
+v = ratchet.judge(findings, entries, ["cc", "lines"])
 check("a --only scope's untouched entries are the ones outside it", [e["file"] for e in ratchet.outside(entries, ["b.py", "g.py"])] == ["c.py", "d.py", "e.py", "f.py"] and ratchet.outside(entries, None) == [])
 check("unchanged values are held, and a value the entry never recorded is not compared",
       sorted(f.file for f, _ in v.held) == ["e.py", "f.py"])
