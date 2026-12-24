@@ -445,6 +445,28 @@ def flag_shaped(files):
     return [f for f in files if f.startswith("-")]
 
 
+SANDBOX_NOTE = ("note: this run cannot open a local port: it is inside a sandbox, where a test that listens on one fails whatever the code does. "
+                "Before changing code or a test for this failure, see whether it names a port, a socket or a connection refused; "
+                "if it does, the run that counts is one outside the sandbox, as the Stop hook's is where the harness runs hooks unconfined.")
+
+
+def no_local_port():
+    """Whether this process is refused a listening socket on the loopback address, as an agent's sandbox refuses one."""
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0)); probe.listen(1)
+        return False
+    except OSError:
+        return True
+
+
+def with_sandbox_note(g, code, out, confined=no_local_port):
+    """A failed project command's output, with the note when the run itself could not have opened a port:
+    a session that runs the gate inside its sandbox then knows which failures are the sandbox's and not its change's."""
+    return out + "\n" + SANDBOX_NOTE if g.shell and code and confined() else out
+
+
 def _run_one(g, config_path, strict, changed_only):
     """One gate's (code, output), with a project's own command failing on any non-zero exit."""
     code, out = run(g, config_path, strict, changed_only)
@@ -454,7 +476,7 @@ def _run_one(g, config_path, strict, changed_only):
         code, out = run(g, config_path, strict, changed_only)
         if not code:
             out = "failed, then passed when run again (run %d): something in it fails only sometimes." % (again + 1)
-    return (1 if g.shell and code else code), out
+    return (1 if g.shell and code else code), with_sandbox_note(g, code, out)
 
 
 def run_all(gates, config_path, strict, skip_missing=False, config=None, changed_only=None):

@@ -8,7 +8,7 @@ A cam cleat holds a line against the pull and gives nothing back.
 
 ## Why gates, not instructions
 
-An agent generates code faster than review can absorb it, and a rule in a context file is a suggestion: it holds until the model is deep in a long chain of steps and skips it. A gate is not a suggestion. It fails, names the file and the line, says what fixes it, and — wired into the agent's own loop — becomes the next thing the agent works on. Slowing generation down at the gate is the point; the compound interest on a mess is not cheap.
+A rule in a context file is a suggestion. A gate fails, names the file and the line, says what fixes it, and, wired into the agent's loop, becomes the agent's next task. Measured with a top model ([`study/debt.md`](study/debt.md)): changes made under the gates ended with no debt for them to name, where half of those made without left some, for up to a quarter more cost. They did not make a hard change right more often: cleat is for the codebase after a thousand agent changes, not the next.
 
 ## Attach it
 

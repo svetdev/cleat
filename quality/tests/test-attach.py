@@ -80,7 +80,7 @@ try:
           and "quality/bin" not in read(os.path.join(root, "quality", "escapes-baseline.json")), out)
     config = json.load(open(os.path.join(root, "quality.json")))
     check("the languages are detected by file count, node_modules ignored", config["escapes"]["languages"] == ["python", "javascript", "typescript"], str(config.get("escapes")))
-    check("the agent's documents get ceilings with a little room, and the README none", {d["file"]: d["ceiling"] for d in config["doc_size"]} == {"CLAUDE.md": 350}, str(config.get("doc_size")))
+    check("the agent's documents get ceilings with a little room, and the README none", {d["file"]: d["ceiling"] for d in config["doc_size"]} == {"CLAUDE.md": 200}, str(config.get("doc_size")))
     check("test hygiene is not written unless asked for", "hygiene" not in config and "hygiene" not in out.split("gates:")[1].splitlines()[0], out)
     check("the escapes baseline is written", os.path.isfile(os.path.join(root, "quality", "escapes-baseline.json")), out)
     check("duplication is attached with its density baseline", "duplication" in config and os.path.isfile(os.path.join(root, "quality", "duplication-baseline.json")), out)
@@ -128,8 +128,8 @@ try:
     after = {p: read(os.path.join(root, p)) for p in before}
     check("attaching again changes nothing", code == 0 and before == after and "kept" in out, out)
     check("and the agent block is not appended twice", after["CLAUDE.md"].count("## Quality gates (cleat)") == 1)
-    check("the block asks for the least code and for tests of the logic added, once",
-          after["CLAUDE.md"].count("## The least code") == 1 and "Test the logic you add." in after["CLAUDE.md"], after["CLAUDE.md"][-600:])
+    check("the block says to do the whole task first, once, and asks for no small change",
+          after["CLAUDE.md"].count("Do the whole task first") == 1 and "least" not in after["CLAUDE.md"], after["CLAUDE.md"][-600:])
     # a project that wrapped the hooks (a PATH prefix, an existence guard) has them wired all the same
     settings_path = os.path.join(root, ".claude", "settings.json")
     wrapped = json.load(open(settings_path))

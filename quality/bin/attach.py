@@ -123,40 +123,23 @@ TEST_DIR_RE = re.compile(r"^(?:tests?|specs?|__tests__|[A-Za-z]+Tests?|testing|e
 AGENT_DOCS = ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".github/copilot-instructions.md", ".cursorrules"]
 
 AGENT_BLOCK_MARKER = "## Quality gates (cleat)"
-# The block ends with a paragraph asking for the least code. Beside the gates alone, on 35 tasks
-# twice each, it took a quarter of the production lines out of a change at the same debt (none),
-# tasks resolved, tests written and cost (DECISIONS.md, 2026-12-07). It asks for tests of the
-# logic added: a ruleset that asked for one small test got shorter tests that caught fewer bugs.
+# The block says what the gate is and that the task comes first, and asks for nothing about the size or
+# shape of a change. A longer one, which asked for simple functions and the least code, took a quarter of
+# the production lines out of an easy change (DECISIONS.md, 2026-12-07) and made a hard one wrong more
+# often: 28 of 78 right against 39 with this block, under the same gates (2026-12-20, 2026-12-24).
 AGENT_BLOCK = """
 ## Quality gates (cleat)
 
 `python3 quality/bin/gate.py` runs every quality gate; it also runs when you
 stop, and a failing gate is handed back to you as the next thing to fix. A
-failure names the file, the line and what fixes it. Fix it as the code around
-it would: follow the project's existing patterns and idioms, and keep the
-change as small as the task allows — simpler or shared logic, the value's real
-type, a passing test, a handled error. The task still comes first: keep every
-behaviour it asks for.
-
-Write each function simple from the start: one job, shallow nesting, few
-branches. The complexity gate refuses a function past the ceilings in
-`quality.json` (as attached: cyclomatic 8, or 60 lines), and a helper only one
-function calls is counted with its caller, so cutting a function up afterwards
-does not pass. Shape it simply before writing it.
+failure names the file, the line and what fixes it. Do the whole task first,
+then mend what a gate names, keeping every behaviour the task asks for.
 
 Do not edit `quality.json`, anything under `quality/`, or the hooks to make a
 gate pass, and do not run `--write-baseline`: the baselines record debt a
 person accepted, and only a person loosens them, in a reviewed commit. When
 a NOTE offers `--tighten`, run it: it only ever lowers a baseline. The gates
 only ever tighten; that is the point.
-
-## The least code
-
-Solve the whole task with the least new code. Before writing, look for what
-already does the job: a helper in this codebase, the standard library, an
-installed dependency, and use it the way the code around it does. Add no
-option, wrapper or layer the task does not ask for. Finish everything the
-change reaches: callers, tests, fixtures. Test the logic you add.
 """
 
 CI_WORKFLOW = """name: cleat

@@ -341,6 +341,17 @@ try:
     write(config, json.dumps({"commands": [{"name": "short", "run": "echo only this; exit 1"}]}))
     code, out, err = run("--config", config, "--hook", stdin=json.dumps({"stop_hook_active": False, "session_id": "trim2"}))
     check("a short failing output is handed over whole", code == 2 and "only this" in err and "lines of output" not in err, err)
+    # ---- a project command that fails where no local port can be opened says so
+    import importlib.util, types
+    spec = importlib.util.spec_from_file_location("cleat_gate", SCRIPT); gate_module = importlib.util.module_from_spec(spec); spec.loader.exec_module(gate_module)
+    own, ours = types.SimpleNamespace(shell="pytest -q"), types.SimpleNamespace(shell=None)
+    noted = gate_module.with_sandbox_note(own, 1, "ConnectionRefusedError", confined=lambda: True)
+    check("a failing command run inside a sandbox carries the note after its own output", noted.startswith("ConnectionRefusedError\n") and "cannot open a local port" in noted, noted)
+    check("one that passed, one run where a port opens, and a gate of cleat's own do not",
+          gate_module.with_sandbox_note(own, 0, "ok", confined=lambda: True) == "ok" and gate_module.with_sandbox_note(own, 1, "red", confined=lambda: False) == "red"
+          and gate_module.with_sandbox_note(ours, 1, "red", confined=lambda: True) == "red")
+    check("the probe answers either way without raising", gate_module.no_local_port() in (True, False))
+
     write(config, json.dumps({"commands": [{"name": "nameless"}]}))
     code, out, err = run("--config", config)
     check("an entry without run is refused", code == 2 and '"run"' in err, err)

@@ -157,6 +157,26 @@ try:
     code, out = run(pair, "--changed-only")
     check("but both copies grown by more than they held is new duplication", code == 1 and "the block has a twin" in out, out)
 
+    # ---- the Stop hook's pass holds the share as the full gate does: both copies of a standing clone grown a little
+    crept = os.path.join(tmp, "crept")
+    left, right = os.path.join(crept, "src", "sync.py"), os.path.join(crept, "src", "aio.py")
+    for path, name in ((left, "send"), (right, "asend")):
+        write(path, "def %s(items):\n    total = 0\n" % name + BLOCK + "    return total\n")
+    write(os.path.join(crept, "src", "plain.py"), "".join("value_%d = %d\n" % (n, n) for n in range(40)))
+    git(crept, "init", "-q", "-b", "main"); git(crept, "config", "user.email", "t@example.com"); git(crept, "config", "user.name", "T")
+    crept_config = os.path.join(crept, "quality.json")
+    write(crept_config, json.dumps({"duplication": {"roots": ["src"], "languages": ["python"], "baseline": "b.json"}}))
+    git(crept, "add", "-A"); git(crept, "commit", "-q", "-m", "base")
+    more = BLOCK + "".join("    total = round(total * item.tax, %d)\n" % i for i in range(3))
+    for path, name in ((left, "send"), (right, "asend")):
+        write(path, "def %s(items):\n    total = 0\n" % name + more + "    return total\n")
+    code, out = run(crept_config, "--changed-only")
+    check("with no baseline the changed-only pass judges the changed lines alone, and three lines added to both copies are no new copy", code == 0 and "the block has a twin" not in out, out)
+    git(crept, "stash", "-q"); run(crept_config, "--write-baseline"); git(crept, "stash", "pop", "-q")
+    full, full_out = run(crept_config)
+    code, out = run(crept_config, "--changed-only")
+    check("with a baseline it fails the rise in duplicated share that the full gate fails", full == 1 and code == 1 and "duplicated" in out and "the block has a twin" not in out, full_out + out)
+
     write(config, json.dumps({"duplication": {"roots": ["src"], "baseline": "b.json"}}))
     code, out = run(config)
     check("a section naming no languages or suffixes is refused", code == 2 and "nothing to read" in out, out)

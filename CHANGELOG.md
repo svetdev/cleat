@@ -4,6 +4,9 @@ Newest first. A line per gate or behavior change; policy changes to this reposit
 
 ## Unreleased
 
+- Attach writes a shorter block for the agent: what the gate is, that the whole task comes first, and that policy is a person's. It no longer asks for simple functions or the least code. Under the same gates the longer block made a hard change wrong more often, 28 of 78 runs right against 39.
+- The Stop hook's pass (`gate.py --changed`) holds the duplicated share against its baseline, as the full gate does. It judged the changed lines only, so both copies of a standing clone could each grow a little and the stop went through with the share above the baseline.
+- A `commands` entry that fails in a run that cannot open a local port carries a note saying so. A session that ran the gate inside its sandbox saw tests that listen on a port fail, where the Stop hook's run of the same tests passed.
 - Escapes: an accepted escape on a line the change edits stays the same escape when most of the line is kept. It was reported as new, and a session whose task was to change that line could not get green.
 - `--tighten` keeps the entries that matched nothing while anything is new, and drops them once the run is clean. The Stop hook dropped them at once, so a site that moved and was moved back had lost its entry and failed for good.
 - Attach writes the exclusions baseline before the others. Written last, it named generated files whose escapes and clones the other baselines had just recorded and no gate would read again, so `gate.py --strict` was red on a tree nobody had changed.

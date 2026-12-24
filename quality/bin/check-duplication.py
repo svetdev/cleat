@@ -213,7 +213,7 @@ def parse_args():
     parser.add_argument("--write-baseline", action="store_true")
     parser.add_argument("--base", help="the ref changed lines are measured against")
     parser.add_argument("--repo-only", action="store_true", help="judge the density only")
-    parser.add_argument("--changed-only", action="store_true", help="judge the changed-lines clones only, no baseline needed (gate.py --changed)")
+    parser.add_argument("--changed-only", action="store_true", help="gate.py --changed: the changed-lines clones, and the density where a baseline is there to hold it")
     ratchet.add_tighten_argument(parser)
     ratchet.add_strict_argument(parser)
     quality_config.add_config_argument(parser)
@@ -248,6 +248,17 @@ def judge_all(args, section, config, baseline_path, finding, clones, measured):
     return 1 if touching else code
 
 
+def judge_changed_alone(args, section, config, clones):
+    """The changed-lines judgment where no baseline holds the density; the exit code."""
+    touching, changed_count = judge_changed(clones, config, changed.base_ref(config.root, args.base or section.get("base_ref")))
+    if touching:
+        print_touching(touching, changed_count)
+        return 1
+    if not args.quiet:
+        print("OK: none of %d clone pair(s) overlap the %d changed line(s)" % (len(clones), changed_count))
+    return 0
+
+
 def main():
     args = parse_args()
     config = quality_config.load(args.config)
@@ -258,14 +269,8 @@ def main():
     except (KeyError, OSError, ValueError) as problem:
         print("FAIL: %s" % (problem.args[0] if problem.args else problem), file=sys.stderr)
         return 2
-    if args.changed_only:
-        touching, changed_count = judge_changed(clones, config, changed.base_ref(config.root, args.base or section.get("base_ref")))
-        if touching:
-            print_touching(touching, changed_count)
-            return 1
-        if not args.quiet:
-            print("OK: none of %d clone pair(s) overlap the %d changed line(s)" % (len(clones), changed_count))
-        return 0
+    if args.changed_only and not os.path.isfile(baseline_path):   # with a baseline the hook's pass holds the share too
+        return judge_changed_alone(args, section, config, clones)
     if args.write_baseline:
         ratchet.write(baseline_path, [finding], measured)
         v = finding.values
