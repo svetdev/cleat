@@ -1814,3 +1814,24 @@ Append-only log of choices, findings, disproven assumptions and rules for this r
 **Why:** Both were places where the hook and a session's own run of the gate disagreed, and a session can only mend what it is told truthfully. The first let a stop through with more duplication than the baseline; the second told a session its tests were red when they were not.
 **Evidence:** `test-check-duplication.py` (both copies of a standing clone grown by three lines: passed under `--changed-only`, now fails with the full gate) and `test-gate.py` (the note on a failing command when the probe is refused, and not otherwise). Limits: the note was not run inside an agent's sandbox, only against a probe made to refuse; it names the cause and leaves the judgment to the session.
 **Status:** holds
+
+## [2026-12-24] Cleat as committed, on the 25 hard tasks again
+**Kind:** decision
+**What:** The 25 hard tasks, six runs a cell, with cleat attached from the commit that made the short document attach's own and changed the Stop hook's duplication pass: 150 sessions, one arm, read against the 150 of the frozen copy run earlier the same day. Predictions: (1) right within 8 points of the frozen copy's 92 of 150, tasks as strata; (2) every gate green at the end of at least 95% of runs; (3) cost a run within 0.9 to 1.1 times; (4) blocked stops at most 0.15 a run, the hook now holding the duplicated share; (5) no hand edit of a baseline, `quality.json` or a gate in more than 1 run.
+**Why:** What ships should be what was measured. The block is the same text; the hook is stricter in one place, and a stricter hook is where a session could be blocked on something it cannot mend.
+**Evidence:** See [2026-12-24] The committed attach repeated the frozen copy on the 25 hard tasks. The arms are not concurrent: the comparison is with runs a few hours older.
+**Status:** holds
+
+## [2026-12-24] The quarter more that cleat costs on a hard task is the work of mending what the gates name, not of running or tightening them
+**Kind:** finding
+**What:** In the 150 runs with the short document, the 79 sessions that never saw a gate fail took 1.9 turns and 3% more cost than the same task without cleat. The 71 that saw one took 10.6 turns and half as much again more, a median of ten tool calls after the first failure. Running `--tighten` by hand was 0.8 calls a run of 25. Complexity was in 47 of the 71 first failures, escapes in 31, a copy in 12.
+**Why:** A study of having the hook tighten for the session was planned on the reading that tightening by hand was where the turns went. It is not, and the hook already tightens at each stop, so that study was not run. The cost is the product doing its work: a session is told of debt and removes it. What could make it cheaper is fewer or surer refusals, and that is a question of policy on the complexity gate, not of plumbing.
+**Evidence:** Each run's transcript: every call of the gate or a check, the gates its output names as failed, the calls after the first; turns and cost against the mean of the six runs of the same task without cleat. Limits: sessions that meet a failure are on the tasks with larger changes, so not all of the 10.6 turns is the gate's; one batch.
+**Status:** holds
+
+## [2026-12-24] The committed attach repeated the frozen copy on the 25 hard tasks, 93 of 150 right against 92, and the query fix came out narrow again
+**Kind:** finding
+**What:** With cleat attached from the commit, a change came out right in 93 of 150 runs against the frozen copy's 92, at 1.01 times the cost, every gate green at the end of all 150, one blocked stop, no hand edit of policy. The two batches together are 185 of 300 against 101 of 150 with no cleat: 5.6 points fewer. One task moved between them: the query task was right in 0 of 6 runs where the frozen copy had 4 of 6, five of the six writing the four-line fix for the case the report shows without having seen a gate fail.
+**Why:** What ships is what was measured, and the stricter duplication pass blocked nobody. But the entry that said no one task carries the loss with the short document was too kind: on the query task cleat is 4 of 12 against 5 of 6 without it (and 6 of 6 in the old-debt batch's untidied arm), so the short document halved that narrow fix and did not end it. Without that task the two cleat batches are 181 of 288 against 96 of 144, 3.9 points fewer, with 10 tasks lower, 5 higher and 10 the same.
+**Evidence:** `s-report.txt` and `srows.json` from `sreport.py`, 150 of 150 runs, conditions read from each run's tree with none off plan. All five predictions held. Limits: the two cleat batches ran hours apart and neither beside the other; the sandbox note was not exercised, since no session's own run of a project command failed for want of a port.
+**Status:** holds
