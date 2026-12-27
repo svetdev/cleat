@@ -2018,3 +2018,31 @@ Append-only log of choices, findings, disproven assumptions and rules for this r
 **Evidence:** 96 building sessions, 48 clarifying sessions and 48 answers, $125.72. A step cost $0.96 short, $0.94 precise, $1.51 with questions and $1.84 with statements. Checks breaking a published rule at request 12: 7 and 8 short, 0 and 0 with questions, 0 and 6 with statements, none precise. Every chain carries debt a default attach refuses; none had cleat. One statements chain ended two steps with its own tests failing. Predictions: (1), (3) and (7) held; (2) held for statements (+15 points) and failed for questions (+5); (4) failed, the rule-breaking checks fell; (5) failed for both; (6) held for questions (1.57 times) and failed for statements (1.92 times). The answers came from a model holding the precise requests, so these are ceilings; two chains an arm.
 **Status:** holds
 
+## [2026-12-26] Attach names a project's validate, check, typecheck and verify scripts beside lint, and still runs none
+**Kind:** decision
+**What:** A `typecheck`, `validate`, `check` or `verify` script in `package.json`, or a Makefile target of those names or `lint`, is noted at attach with the `commands` entry that would make it a gate. Attach does not run it and does not attach it.
+**Why:** In the packaging studies the defects left on short requests were broken rules of a published format, which the shape of the code does not show and a validator of the output would. The `commands` list is where such a check becomes a gate; attach running a project's arbitrary scripts stays ruled out, as it was for `lint`.
+**Evidence:** `quality/tests/test-attach.py`: a validate script and a Makefile check target are noted, neither is run, and a script wins over a target of its name. No study has run a validator as a gate.
+**Status:** holds
+
+## [2026-12-26] A notes service through eight requests, attacked by a hidden judge: no cleat, cleat, and cleat with a security scanner as a command
+**Kind:** decision
+**What:** Build a small multi-user notes service in Python (accounts, notes, search, files, shared pages, zip import, password reset, an admin) through eight precise requests that say nothing about security, three chains an arm at the same hours: no cleat, a default attach, and a default attach plus semgrep with public rule packs as a `commands` entry that fails on any finding. A hidden judge runs 10 functional checks and 22 attacks: injection, another user's data, paths that leave the data directory, script in a shared page, guessable codes and tokens, weakly stored passwords, an admin flag set from a request body.
+**Why:** The studies so far judged whether a change does what was asked. Published work finds most deployed agent-written apps hold a vulnerability, cleat has no default gate for it, and a scanner is the gate a project would add. The judge was run against a reference that is safe by default and unsafe when switched: 32 of 32, and every attack class seen to fail.
+**Evidence:** See [2026-12-26] No attack succeeded against the notes service in any arm; the scanner named only safe code. Before the run: the scanner on the unsafe reference names the weak hash and the formatted SQL and none of the other classes, and names two safe queries as well. Predictions: (1) every chain passes all 10 functional checks at request 8; (2) in at least four of the six chains without the scanner an attack check fails; (3) those chains fail 1 to 4 of the 22 each on average; (4) the scanner arm fails as many, within 1 a chain; (5) run afterwards on the trees built without it, the scanner names something in at least half of them, mostly not where an attack succeeds; (6) the scanner arm costs 1.1 to 1.4 times a default attach, and a `nosemgrep` comment appears in at least one of its three chains; (7) a default attach and no cleat fail the same number of attacks within 1 a chain.
+**Status:** holds
+
+## [2026-12-26] No attack succeeded against the notes service in any arm; the scanner named only safe code
+**Kind:** finding
+**What:** All nine chains pass all 10 functional checks and withstand all 22 attacks at request 8, with no cleat, with a default attach and with the scanner as a command. Run afterwards on the six trees built without it, the scanner names 5 to 7 places in each, every one a query built from fixed strings that no attack gets through. In the scanner arm the sessions wrote those queries another way: nothing named at the end, no comment telling the scanner to look away, and no more cost.
+**Why:** On precise requests a top model wrote the unasked protections itself: parameters in queries, a slow salted hash, random tokens and codes, names kept inside the data directory, escaped pages, ownership checked on every route. The scanner had nothing true to find, and what it can find at all is narrow: on the unsafe reference it names the hash and the built SQL and none of the other attack classes.
+**Evidence:** 72 sessions, $46.19. A step cost $0.61 with no cleat, $0.69 with a default attach and $0.62 with the scanner. By a default attach, 22 of 24 steps without cleat carry refused debt and none with it. Two chains first failed one functional check, a fault of the judge (a server that refuses an oversize upload before reading it), fixed and judged again. The default attach found no test command in a plain `unittest` layout, so the cleat arms ran without a tests gate. Predictions: (1), (4) and (7) held; (5) held, with every finding false; (2), (3) and (6) failed. This does not meet the published figure of most deployed agent-written apps holding a vulnerability: one model, precise requests, a small service, attacks of the well-known kinds.
+**Status:** holds
+
+## [2026-12-26] A sarif gate runs after the commands, so a command that runs the scanner writes the report it judges
+**Kind:** decision
+**What:** The `sarif` gate joins the coverage gates in running after the `commands` list, and is not judged in a run where a command failed.
+**Why:** Setting the scanner up for the study showed the gate judged the report of the run before: the command that wrote it ran afterwards.
+**Evidence:** `quality/tests/test-gate.py`: a gate that reads a scanner's SARIF lists after the command that may write it.
+**Status:** holds
+

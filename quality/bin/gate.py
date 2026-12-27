@@ -132,8 +132,8 @@ REPORT_LIMIT, REPORT_NAMED, REPORT_TAIL = 12000, 6000, 4000
 FAILURE_LINE_RE = re.compile(r"FAIL|[Ff]ailed\b|[Ff]ailures?\b|\bfail \d|panicked at|Error\b|\berror\b|[Aa]ssert|^not ok\b|Traceback"
                              r"|^\s+(?:left|right):|[✗✘✖✕×]")
 TIMED_OUT = 124   # a command stopped at its timeout, as timeout(1) exits: failed, and not worth running again
-# Gates that judge a coverage report, and so run after the `commands` that may write it.
-READS_REPORT = {"changed-coverage", "crap"}
+# Gates that judge a report (coverage, a scanner's SARIF), and so run after the `commands` that may write it.
+READS_REPORT = {"changed-coverage", "crap", "sarif"}
 # Gates that take --tighten, which the Stop hook passes: a baseline entry the agent's change
 # fixed is dropped and an improved one lowered as it goes, so --strict never fails on a fix.
 TIGHTENS = {"escapes", "exclusions", "conventions", "duplication", "sarif", "complexity", "crap", "public-api"}
@@ -270,8 +270,8 @@ def _timeout_of(entry, config):
 
 def configured(config):
     """Every gate this quality.json configures: the sections as sugar, the `gates` list,
-    then the project's own `commands` — with the gates that read a coverage report last,
-    so a command that runs the suite under coverage has written the report they judge."""
+    then the project's own `commands` — with the gates that read a report last,
+    so a command that runs the suite under coverage, or a scanner, has written the report they judge."""
     gates, commands = from_sections(config) + from_list(config), from_commands(config)
     return only(gates, lambda g: g.check not in READS_REPORT) + commands + only(gates, lambda g: g.check in READS_REPORT)
 
@@ -507,7 +507,7 @@ def unjudged(g, broke):
     judged on the next run, when the commands pass. None for any other gate."""
     if not broke or g.shell or g.check not in READS_REPORT:
         return None
-    print("  wait  %s (not judged: %s failed, so the coverage report may be from a run that stopped early)" % (g.name, ", ".join(broke)))
+    print("  wait  %s (not judged: %s failed, so the report it reads may be from a run that stopped early)" % (g.name, ", ".join(broke)))
     return {"name": g.name, "status": "skip", "new": 0, "worsened": 0}, None
 
 

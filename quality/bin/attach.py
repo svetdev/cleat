@@ -196,6 +196,7 @@ class Plan:
         self.dry_run = False
         self.run_tests = True    # --no-tests: neither run the project's tests nor attach them
         self.opted = set()       # --with: the sections attach writes only when asked (OPT_IN)
+        self.wired_runs = ""        # the `run` of every `commands` entry a kept config already holds
         self.project_rules = True   # --no-project-rules: the project's own linter and formatter are not attached
 
     def say(self, path, what):
@@ -709,14 +710,29 @@ def rustfmt_entry(plan):
     return None if refusal else entry
 
 
-def note_lint_script(plan):
-    """A package.json `lint` script is the project's own rule too, but whether it passes today
-    is only learnt by running it, and attach runs none of a project's scripts but its tests."""
-    if isinstance(package_scripts(plan.root).get("lint"), str):
-        manager = next((m for lock, m in LOCKFILE_MANAGERS if os.path.isfile(os.path.join(plan.root, lock))), "npm")
-        entry = {"name": "lint", "run": "%s run lint" % manager, "needs": [manager]}
-        plan.notes.append("package.json has a `lint` script; attach did not run it, so it is not a gate: if it passes today, "
-                          "add %s to \"commands\" in quality.json." % json.dumps(entry))
+CHECK_SCRIPTS = ("lint", "typecheck", "validate", "check", "verify")   # a project's own checks, by the names projects give them
+MAKE_TARGET_RE = re.compile(r"^(%s):" % "|".join(CHECK_SCRIPTS), re.M)
+
+
+def check_entries(root):
+    """A `commands` entry for each check the project names: package.json scripts, then Makefile targets."""
+    scripts = package_scripts(root)
+    manager = next((m for lock, m in LOCKFILE_MANAGERS if os.path.isfile(os.path.join(root, lock))), "npm")
+    entries = [{"name": name, "run": "%s run %s" % (manager, name), "needs": [manager]} for name in CHECK_SCRIPTS if isinstance(scripts.get(name), str)]
+    targets = MAKE_TARGET_RE.findall(_read_if_exists(os.path.join(root, "Makefile")) or "")
+    return entries + [{"name": name, "run": "make %s" % name, "needs": ["make"]} for name in dict.fromkeys(targets) if name not in scripts]
+
+
+def note_check_scripts(plan):
+    """A `lint`, `typecheck`, `validate`, `check` or `verify` script or Makefile target is the
+    project's own rule too (a linter, a schema or manifest validator), but whether it passes
+    today is only learnt by running it, and attach runs none of a project's scripts but its tests."""
+    for entry in check_entries(plan.root):
+        if entry["run"] in plan.wired_runs:
+            continue
+        where = "the Makefile has a `%s` target" if entry["needs"] == ["make"] else "package.json has a `%s` script"
+        plan.notes.append("%s; attach did not run it, so it is not a gate: if it passes today, add %s to \"commands\" in quality.json."
+                          % (where % entry["name"], json.dumps(entry)))
 
 
 def project_rules_off(plan):
@@ -724,7 +740,8 @@ def project_rules_off(plan):
 
 
 # What marks a project's linter as already wired, in the `run` of a `commands` entry it has.
-PROJECT_RULES = ((ruff_entry, "ruff"), (rustfmt_entry, "cargo fmt"), (note_lint_script, "lint"))
+SELF_DECIDED = "\n"   # a mark no `run` holds: the maker reads plan.wired_runs and decides entry by entry
+PROJECT_RULES = ((ruff_entry, "ruff"), (rustfmt_entry, "cargo fmt"), (note_check_scripts, SELF_DECIDED))
 RULE_MAKERS = {True: PROJECT_RULES, False: ((project_rules_off, "--no-project-rules"),)}   # by plan.project_rules
 
 
@@ -734,6 +751,7 @@ def commands_section(plan, have):
     linter one of its entries already runs is not attached a second time."""
     have = have or ()
     runs = " ".join(str(entry.get("run")) for entry in have)
+    plan.wired_runs = runs
     entries = list(filter(None, [make(plan) for make, mark in RULE_MAKERS[plan.project_rules] if mark not in runs]))
     tests = [] if have else tests_section(plan) or []
     return entries + tests or None

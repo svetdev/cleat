@@ -542,13 +542,17 @@ try:
     unlinted = os.path.join(tmp, "unlinted")
     write(os.path.join(unlinted, "app.py"), "import unused_e\n")
     write(os.path.join(unlinted, "pyproject.toml"), "[project]\nname = 'x'\n[tool.black]\nline-length = 100\n")
-    write(os.path.join(unlinted, "package.json"), json.dumps({"scripts": {"lint": "touch ran-lint"}}))
+    write(os.path.join(unlinted, "package.json"), json.dumps({"scripts": {"lint": "touch ran-lint", "validate": "touch ran-validate"}}))
+    write(os.path.join(unlinted, "Makefile"), "build:\n\ttrue\ncheck: build\n\ttouch ran-check\nvalidate:\n\ttrue\n")
     subprocess.run(["git", "-C", unlinted, "init", "-q"], check=True)
     code, out = run("--into", unlinted, "--no-tests", env=with_ruff)
     check("a project that configures no ruff gets no ruff, installed or not",
           code == 0 and "commands" not in json.load(open(os.path.join(unlinted, "quality.json"))) and "ruff" not in out, out)
     check("a package.json lint script is not run by attach: a note with the entry to add, no gate",
           not os.path.exists(os.path.join(unlinted, "ran-lint")) and "`lint` script" in out and '"run": "npm run lint"' in out, out)
+    check("a validate script and a Makefile check target are noted the same way, the script winning over a target of its name",
+          not os.path.exists(os.path.join(unlinted, "ran-validate")) and not os.path.exists(os.path.join(unlinted, "ran-check"))
+          and '"run": "npm run validate"' in out and '"run": "make check"' in out and "make validate" not in out, out)
 
     broken = os.path.join(tmp, "broken-ruff")
     write(os.path.join(broken, "ruff.toml"), "[lint]\n")

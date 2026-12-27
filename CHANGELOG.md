@@ -4,6 +4,8 @@ Newest first. A line per gate or behavior change; policy changes to this reposit
 
 ## Unreleased
 
+- A `sarif` gate runs after the `commands`, as the coverage gates do, so a command that runs the scanner has written the report the gate judges. It ran before them and judged the report of the run before.
+- Attach notes more of a project's own checks: a `typecheck`, `validate`, `check` or `verify` script in `package.json` or target in a Makefile is named beside `lint`, with the `commands` entry that makes it a gate. Attach still runs none of them. A validator of what the project produces is where a gate can catch what the shape of the code does not show.
 - Attach recognises C, C++, C# and PHP: each has escape patterns and a conformance fixture, and the complexity gate reads all four. A `.h` counts as C.
 - Attach finds the tests of a Gradle or Maven build (through the project's wrapper when it carries one), a .NET solution or project, Composer's `test` script or a PHPUnit config, and a Gemfile beside `spec/`. pytest runs through the project's own `.venv` or `venv` when the root has one: the system interpreter read the missing dependencies as a failing suite and attached no tests gate.
 - Attach writes a shorter block for the agent: what the gate is, that the whole task comes first, and that policy is a person's. It no longer asks for simple functions or the least code. Under the same gates the longer block made a hard change wrong more often, 28 of 78 runs right against 39.

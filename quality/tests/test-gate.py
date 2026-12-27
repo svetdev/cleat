@@ -275,6 +275,14 @@ try:
     code, out, err = run("--config", config, "--list", "--postflight")
     check("the gates that read a coverage report run after the commands that may write it",
           out.split() == ["doc-size", "suite", "changed-coverage", "covered-now"], out + err)
+    write(config, json.dumps({"doc_size": [{"file": "README.md", "ceiling": 10}], "sarif": [{"name": "scanner", "report": "scan.sarif", "baseline": "scan-baseline.json"}],
+                              "commands": [{"name": "scan", "run": "echo wrote"}]}))
+    code, out, err = run("--config", config, "--list", "--postflight")
+    check("a gate that reads a scanner's SARIF runs after the command that may write it", out.split()[:2] == ["doc-size", "scan"] and out.split()[-1] != "scan", out + err)
+    write(config, json.dumps({"doc_size": [{"file": "README.md", "ceiling": 10}],
+                              "changed_coverage": {"report": "coverage.xml"},
+                              "gates": [{"name": "covered-now", "check": "changed_coverage", "postflight": False, "with": {"report": "coverage.xml"}}],
+                              "commands": [{"name": "suite", "run": "echo ran"}]}))
     code, out, err = run("--config", config, "--list")
     check("and one named in `gates` with postflight off is judged at every stop, after the suite", out.split() == ["doc-size", "suite", "covered-now"], out + err)
     write(config, json.dumps({"gates": [{"name": "covered-now", "check": "changed_coverage", "postflight": False, "with": {"report": "coverage.xml"}}],
