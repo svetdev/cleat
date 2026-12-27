@@ -4,6 +4,8 @@ Newest first. A line per gate or behavior change; policy changes to this reposit
 
 ## Unreleased
 
+- Attach recognises C, C++, C# and PHP: each has escape patterns and a conformance fixture, and the complexity gate reads all four. A `.h` counts as C.
+- Attach finds the tests of a Gradle or Maven build (through the project's wrapper when it carries one), a .NET solution or project, Composer's `test` script or a PHPUnit config, and a Gemfile beside `spec/`. pytest runs through the project's own `.venv` or `venv` when the root has one: the system interpreter read the missing dependencies as a failing suite and attached no tests gate.
 - Attach writes a shorter block for the agent: what the gate is, that the whole task comes first, and that policy is a person's. It no longer asks for simple functions or the least code. Under the same gates the longer block made a hard change wrong more often, 28 of 78 runs right against 39.
 - The Stop hook's pass (`gate.py --changed`) holds the duplicated share against its baseline, as the full gate does. It judged the changed lines only, so both copies of a standing clone could each grow a little and the stop went through with the share above the baseline.
 - A `commands` entry that fails in a run that cannot open a local port carries a note saying so. A session that ran the gate inside its sandbox saw tests that listen on a port fail, where the Stop hook's run of the same tests passed.

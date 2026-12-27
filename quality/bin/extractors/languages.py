@@ -103,6 +103,48 @@ LANGUAGES = {
             "skipped test": r"\bskip\b|\bxit\b|\bpending\b",
         },
     },
+    # C and C++ share what silences a tool: a clang-tidy `NOLINT`, a diagnostic pragma, an lcov or gcovr marker.
+    # A `.h` is counted as C: by its suffix it cannot be told from a C++ header, and the patterns are the same.
+    "c": {
+        "suffixes": [".c", ".h"],
+        "patterns": {
+            "nolint": r"\bNOLINT(?:NEXTLINE|BEGIN)?\b",
+            "diagnostic ignored": r"#\s*pragma\s+(?:GCC|clang)\s+diagnostic\s+ignored|#\s*pragma\s+warning\s*\(\s*disable",
+            "no cover": r"\b(?:LCOV|GCOVR?)_EXCL",
+        },
+    },
+    "cpp": {
+        "suffixes": [".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"],
+        "patterns": {
+            "nolint": r"\bNOLINT(?:NEXTLINE|BEGIN)?\b",
+            "diagnostic ignored": r"#\s*pragma\s+(?:GCC|clang)\s+diagnostic\s+ignored|#\s*pragma\s+warning\s*\(\s*disable",
+            "no cover": r"\b(?:LCOV|GCOVR?)_EXCL",
+            # GoogleTest's `DISABLED_` prefix and `GTEST_SKIP()`, Catch2's `[.]` tag and `SKIP()`, doctest's `skip()`
+            "skipped test": r"\bGTEST_SKIP\(|\bDISABLED_\w+|\bdoctest::skip\(|^\s*SKIP\(",
+        },
+    },
+    "csharp": {
+        "suffixes": [".cs"],
+        "patterns": {
+            # `x!` before what can follow a value, as TypeScript's non-null assertion: `!=` and a `!` that negates never match
+            "null-forgiving": r"[\w)\]]!(?=[.\[;,)\]])",
+            "pragma warning disable": r"#\s*pragma\s+warning\s+disable",
+            "nullable disable": r"#\s*nullable\s+disable",
+            "suppress message": r"\[(?:\w+\s*:\s*)?(?:\w+\.)*(?:Unconditional)?SuppressMessage(?:Attribute)?\(",
+            "no cover": r"\bExcludeFromCodeCoverage\b",
+            "skipped test": r"\bSkip\s*=\s*\"|\[(?:Ignore|Explicit)\b",
+        },
+    },
+    "php": {
+        "suffixes": [".php"],
+        "patterns": {
+            # the `@` that silences an error, on a line that is not a comment: a docblock's `@param` is not one
+            "error suppressed": r"^(?!\s*(?:/?\*|//|#))[^\n]*?(?<![\w\\@])@(?=\$\w|\\?\w+(?:\\\w+)*\()",
+            "analysis ignored": r"@phpstan-ignore|@psalm-suppress|\bphpcs:(?:ignore|disable)|@SuppressWarnings\b",
+            "no cover": r"@codeCoverageIgnore",
+            "skipped test": r"\bmarkTest(?:Skipped|Incomplete)\(",
+        },
+    },
     "shell": {
         "suffixes": [".sh", ".bash", ".zsh"],
         "patterns": {

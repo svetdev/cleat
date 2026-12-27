@@ -58,7 +58,7 @@ EXPECTED = {
     "sarif": "no scanner's results are ratcheted (Semgrep, CodeQL, gitleaks… write SARIF)",
     "exclusions": "a header saying a tool wrote a file takes it out of these counts unchecked",
 }
-LIZARD_LANGUAGES = {"python", "typescript", "swift", "rust", "kotlin", "java", "go", "ruby"}
+LIZARD_LANGUAGES = {"python", "typescript", "swift", "rust", "kotlin", "java", "go", "ruby", "c", "cpp", "csharp", "php"}
 # Not production: tests, and the examples, docs, benchmarks and demos a repository carries beside its code
 TEST_DIR_RE = re.compile(r"^(?:tests?|specs?|__tests__|testing|testdata|e2e|tests?[_-]\w+|\w+[_-](?:tests?|testing))$", re.IGNORECASE)
 # `AppTests`, `jvmTest`, `androidTest` — by case, so `latest` and `contest` stay production

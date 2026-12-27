@@ -37,6 +37,10 @@ EXPECTED = {
     "kotlin": ({"suppress": 1, "not-null assertion": 1, "skipped test": 1}, "kotlin"),
     "java": ({"suppress warnings": 1, "skipped test": 1}, "java"),
     "ruby": ({"rubocop:disable": 1, "skipped test": 1}, "ruby"),
+    "c": ({"diagnostic ignored": 1, "nolint": 1, "no cover": 1}, "cpp"),
+    "cpp": ({"diagnostic ignored": 1, "nolint": 1, "skipped test": 2}, "cpp"),
+    "csharp": ({"pragma warning disable": 1, "nullable disable": 1, "suppress message": 1, "no cover": 1, "skipped test": 1, "null-forgiving": 1}, "csharp"),
+    "php": ({"error suppressed": 2, "analysis ignored": 1, "no cover": 1, "skipped test": 1}, "php"),
     "shell": ({"errors ignored": 2, "shellcheck disable": 1}, None),
 }
 
@@ -67,7 +71,7 @@ try:
                 check("%s: lizard parses the fixture" % language, False, str(problem))
                 continue
             functions, _ = complexity.functions_from_csv(text)
-            branchy = [f for f in functions if f.name.endswith("branchy")]
+            branchy = [f for f in functions if f.name.lower().endswith("branchy")]
             check("%s: lizard reports branchy at cyclomatic 5" % language, len(branchy) == 1 and branchy[0].cc == 5,
                   str([(f.name, f.cc) for f in functions]))
         elif lizard_name:

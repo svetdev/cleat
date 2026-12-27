@@ -8,7 +8,7 @@ A cam cleat holds a line against the pull and gives nothing back.
 
 ## Why gates, not instructions
 
-A rule in a context file is a suggestion. A gate fails, names the file and the line, says what fixes it, and, wired into the agent's loop, becomes the agent's next task. Measured with a top model ([`study/debt.md`](study/debt.md)): changes made under the gates ended with no debt for them to name, where half of those made without left some, for up to a quarter more cost. They did not make a hard change right more often: cleat is for the codebase after a thousand agent changes, not the next.
+A rule in a context file is a suggestion. A gate fails, names the file and the line, says what fixes it, and, wired into the agent's loop, becomes the agent's next task. Measured with a top model ([`study/`](study/README.md)): changes made under the gates ended with no debt for them to name, in six languages, for a tenth to a quarter more cost. They did not make a change right more often; a precise request did. Cleat is for the codebase after a thousand agent changes, not the next.
 
 ## Attach it
 
@@ -57,7 +57,7 @@ The failure names the file, the line and the escape, and says what fixes it. It 
 | crap | complexity the tests do not pay for | a coverage report |
 | hotspots, mutation | reports: churn × complexity; mutants no test kills | — / a per-stack tool |
 
-Nine languages have escape patterns and conformance fixtures: Python, TypeScript/JavaScript, Swift, Rust, Go, Kotlin, Java, Ruby, shell. Every gate carries its own test; a project's facts live in `quality.json` and nowhere else.
+Thirteen languages have escape patterns and fixtures: Python, TypeScript/JavaScript, Swift, Rust, Go, Kotlin, Java, Ruby, C/C++, C#, PHP, shell. Every gate carries its own test; a project's facts live only in `quality.json`.
 
 ## How cleat attaches
 

@@ -72,6 +72,7 @@ their baselines, and touches no section that is already there.
 
 import argparse
 import fnmatch
+import glob
 import json
 import math
 import os
@@ -92,7 +93,8 @@ SKIP_DIRS = set(patterns.DEFAULT_SKIP_DIRS) | {"quality", ".claude", ".github", 
 
 # The languages attach can recognise: suffixes → the escapes language, and lizard's -l name.
 LIZARD_NAMES = {"python": "python", "typescript": "typescript", "javascript": "javascript", "swift": "swift",
-                "rust": "rust", "kotlin": "kotlin", "java": "java", "go": "go", "ruby": "ruby"}
+                "rust": "rust", "kotlin": "kotlin", "java": "java", "go": "go", "ruby": "ruby",
+                "c": "cpp", "cpp": "cpp", "csharp": "csharp", "php": "php"}   # lizard reads C as `cpp`
 SUFFIX_LANGUAGE = {}
 for _name, _spec_ in languages.LANGUAGES.items():
     if "alias" in _spec_:
@@ -114,6 +116,10 @@ SLEEP_PATTERNS = {
     "java": r"Thread\.sleep\(",
     "go": r"time\.Sleep\(",
     "ruby": r"\bsleep\b",
+    "c": r"\b(?:u?sleep|nanosleep)\(",
+    "cpp": r"\b(?:u?sleep|nanosleep)\(|\bsleep_(?:for|until)\(",
+    "csharp": r"Thread\.Sleep\(|Task\.Delay\(",
+    "php": r"\bu?sleep\(",
     "shell": r"\bsleep\s+[0-9]",
 }
 # `AppTests`, and Kotlin's source sets: `jvmTest`, `commonTest`, `androidTest` — by case, so `latest` is not one
@@ -286,7 +292,8 @@ def hygiene_section(plan, languages):
 # A test beside its source, by name. A `describe` block or a table of cases is long and
 # branchless by design: judged as production it fails the line ceiling on every test added.
 TEST_FILE_GLOBS = ["*.test.*", "*.spec.*", "*_test.py", "*/test_*.py", "*/conftest.py", "*_test.go", "*_test.rs",
-                   "*_spec.rb", "*_test.rb", "*Tests.swift", "*Test.kt", "*Test.java"]
+                   "*_spec.rb", "*_test.rb", "*Tests.swift", "*Test.kt", "*Test.java",
+                   "*Tests.cs", "*Test.cs", "*Test.php", "*_test.c", "*_test.cc", "*_test.cpp"]
 
 
 # Build manifests in a project's own language: one per toolchain or per module, alike by
@@ -314,7 +321,7 @@ def test_globs(plan):
 
 def complexity_section(plan, languages):
     """The lizard ratchet when lizard is installed; a note on how to reach it when not."""
-    lizard_languages = [LIZARD_NAMES[n] for n in languages if n in LIZARD_NAMES]
+    lizard_languages = list(dict.fromkeys(LIZARD_NAMES[n] for n in languages if n in LIZARD_NAMES))   # C and C++ are one name
     if not lizard_languages:
         return None
     if not shutil.which("lizard"):
@@ -369,7 +376,8 @@ TESTS_TIMEOUT = 600   # seconds attach waits for the project's tests on day one
 NPM_PLACEHOLDER = "no test specified"   # what `npm init` puts in an empty test script
 LOCKFILE_MANAGERS = (("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("bun.lockb", "bun"), ("bun.lock", "bun"))
 ROOT_TEST_COMMANDS = (("Cargo.toml", "cargo test --no-fail-fast", "cargo"), ("go.mod", "go test ./...", "go"),
-                      ("Package.swift", "swift test", "swift"))
+                      ("Package.swift", "swift test", "swift"),
+                      ("*.sln", "dotnet test", "dotnet"), ("*.slnx", "dotnet test", "dotnet"), ("*.csproj", "dotnet test", "dotnet"))
 PYTEST_MARKERS = (("pyproject.toml", "[tool.pytest"), ("setup.cfg", "[tool:pytest]"), ("tox.ini", "[pytest]"))
 
 
@@ -388,20 +396,73 @@ def pytest_configured(root):
     return any(marker in _read_if_exists(os.path.join(root, name)) for name, marker in PYTEST_MARKERS)
 
 
+def _has(root, *names):
+    return any(glob.glob(os.path.join(root, name)) for name in names)
+
+
+def jvm_test_command(root):
+    """Gradle or Maven, through the project's own wrapper when it carries one: the wrapper pins the version."""
+    if _has(root, "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"):
+        return ("./gradlew test", "java") if _has(root, "gradlew") else ("gradle test", "gradle")
+    if _has(root, "pom.xml"):
+        return ("./mvnw -q test", "java") if _has(root, "mvnw") else ("mvn -q test", "mvn")
+    return None
+
+
+def php_test_command(root):
+    """Composer's `test` script when the project names one, else PHPUnit by its config."""
+    try:
+        with open(os.path.join(root, "composer.json")) as handle:
+            scripts = json.load(handle).get("scripts")
+    except (OSError, ValueError, AttributeError):
+        scripts = None
+    if isinstance(scripts, dict) and "test" in scripts:
+        return "composer test", "composer"
+    if _has(root, "phpunit.xml", "phpunit.xml.dist"):
+        return "vendor/bin/phpunit", "php"
+    return None
+
+
+def pytest_command(root):
+    """pytest through the project's own virtual environment when it has one at the root: the system
+    interpreter does not hold the project's dependencies, and reads their absence as a failing suite."""
+    if not pytest_configured(root):
+        return None
+    for venv in (".venv", "venv"):
+        if os.path.isfile(os.path.join(root, venv, "bin", "python")):
+            return "%s/bin/python -m pytest -q" % venv, "python3"
+    return "python3 -m pytest -q", "python3"
+
+
+def node_test_command(root):
+    script = package_scripts(root).get("test")
+    if not isinstance(script, str) or NPM_PLACEHOLDER in script:
+        return None
+    manager = next((m for lock, m in LOCKFILE_MANAGERS if os.path.isfile(os.path.join(root, lock))), "npm")
+    return "%s test" % manager, manager
+
+
+def marked_test_command(root):
+    """The toolchains one file at the root names: Cargo, Go, SwiftPM, .NET."""
+    for marker, command, tool in ROOT_TEST_COMMANDS:
+        if _has(root, marker):
+            return command, tool
+    return None
+
+
+def rspec_command(root):
+    return ("bundle exec rspec", "bundle") if _has(root, "Gemfile") and os.path.isdir(os.path.join(root, "spec")) else None
+
+
+TEST_COMMAND_FINDERS = (node_test_command, marked_test_command, jvm_test_command, php_test_command, rspec_command, pytest_command)
+
+
 def test_command(root):
     """(the command that runs the project's tests, the tool it needs) from what sits at the
     root — a package.json test script through the lockfile's manager, Cargo.toml, go.mod,
-    Package.swift, a pytest config — or None when nothing there says how."""
-    script = package_scripts(root).get("test")
-    if isinstance(script, str) and NPM_PLACEHOLDER not in script:
-        manager = next((m for lock, m in LOCKFILE_MANAGERS if os.path.isfile(os.path.join(root, lock))), "npm")
-        return "%s test" % manager, manager
-    for marker, command, tool in ROOT_TEST_COMMANDS:
-        if os.path.isfile(os.path.join(root, marker)):
-            return command, tool
-    if pytest_configured(root):
-        return "python3 -m pytest -q", "python3"
-    return None
+    Package.swift, a .NET solution or project, a Gradle or Maven build, Composer or PHPUnit,
+    a Gemfile beside `spec/`, a pytest config — or None when nothing there says how."""
+    return next((found for found in (finder(root) for finder in TEST_COMMAND_FINDERS) if found), None)
 
 
 def _tests_run(plan, command, limit):
